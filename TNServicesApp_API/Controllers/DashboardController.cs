@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using TNServicesApp_API.Authorization;
 using TNServicesApp_API.Models;
 using TNServicesApp_API.Repositories.IRepositories;
 
@@ -6,6 +8,8 @@ namespace TNServicesApp_API.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize]   // ← require login for the whole controller // ← no PermissionAccess → any logged-in user
+    [PermissionAccess("admin", "superAdmin")]   // ← applies to ALL actions. Either put individually on endpoints or here to controller overall
     public class DashboardController : Controller
     {
         private readonly IDashboardRepository _dashboardRepository;
@@ -16,6 +20,7 @@ namespace TNServicesApp_API.Controllers
         }
 
         [HttpGet("sslc-summary")]
+        [PermissionAccess("staff", "admin", "superAdmin")]
         public async Task<IActionResult> GetDashboardData()
         {
             try

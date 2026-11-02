@@ -8,6 +8,7 @@ namespace TNServicesApp_API.Extensions
         public static IServiceCollection AddRepositories(this IServiceCollection services)
         {
             services.AddScoped<IDashboardRepository, DashboardRepository>();
+            services.AddScoped<IAuthRepository, AuthRepository>();
             return services;
         }
     }

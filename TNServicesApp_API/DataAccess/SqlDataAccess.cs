@@ -9,28 +9,56 @@ namespace TNServicesApp_API.DataAccess
     {
         private readonly IConfiguration _configuration;
         private readonly ILogger<SqlDataAccess> _logger;
+        private readonly IHttpContextAccessor _httpContextAccessor;
 
         public SqlDataAccess(
             IConfiguration configuration,
+            IHttpContextAccessor httpContextAccessor,
             ILogger<SqlDataAccess> logger)
         {
             _configuration = configuration;
             _logger = logger;
+            _httpContextAccessor = httpContextAccessor;
+        }
+
+        ///   1. If domainOverride is provided (login/register flow), use it directly — skip JWT.
+        ///   2. Otherwise read the signed JWT "domain" claim (authenticated flow).
+        private string ResolveDomain(string domainOverride)
+        {
+            // 🔑 Bypass — repository decided the domain from the route path
+            if (!string.IsNullOrWhiteSpace(domainOverride) && domainOverride != null)
+                return domainOverride.Trim();
+
+            // 🔒 Normal authenticated flow — domain comes from JWT
+            var user = _httpContextAccessor.HttpContext?.User;
+            var claimDomain = user?.FindFirst("domain")?.Value;
+
+            if (string.IsNullOrWhiteSpace(claimDomain))
+                throw new UnauthorizedAccessException(
+                    "Request is missing the 'domain' claim.");
+
+            return claimDomain.Trim();
+        }
+
+        private string GetConnectionString(string domain)
+        {
+            var connStr = _configuration.GetConnectionString(domain);
+
+            if (string.IsNullOrWhiteSpace(connStr))
+                throw new InvalidOperationException(
+                    $"No connection string configured for domain '{domain}'.");
+
+            return connStr;
         }
 
         public async Task<DataAccessResponse> ExecuteStoredProcedureAsync(
             string storedProcedureName,
             QueryInputRequest parameters,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? domainOverride = null)
         {
-            var connectionString =
-                _configuration.GetConnectionString("DefaultConnection");
-
-            if (string.IsNullOrWhiteSpace(connectionString))
-            {
-                throw new InvalidOperationException(
-                    "Database connection string is not configured.");
-            }
+            var domain = ResolveDomain(domainOverride);
+            var connectionString = GetConnectionString(domain);
 
             try
             {
@@ -49,7 +77,10 @@ namespace TNServicesApp_API.DataAccess
                 var queryJson = parameters.QueryJSON == null
                     ? null
                     : JsonSerializer.Serialize(parameters.QueryJSON);
-                _logger.LogInformation("QueryJSON: {QueryJSON}", queryJson);
+
+                _logger.LogInformation(
+                    "[{Domain}] {SP} QueryJSON: {QueryJSON}",
+                    domain, storedProcedureName, queryJson);
 
                 command.Parameters.Add(
                     new SqlParameter("@QueryJSON", SqlDbType.NVarChar, -1)
@@ -72,7 +103,6 @@ namespace TNServicesApp_API.DataAccess
                 {
                     Direction = ParameterDirection.Output
                 };
-
                 command.Parameters.Add(outJsonParameter);
 
                 // OutStatus
@@ -83,13 +113,10 @@ namespace TNServicesApp_API.DataAccess
                 {
                     Direction = ParameterDirection.Output
                 };
-
                 command.Parameters.Add(outStatusParameter);
 
+                // 🕐 CancellationToken passed to every async I/O call
                 await connection.OpenAsync(cancellationToken);
-
-                //_logger.LogInformation("SQL Connection - Server: {Server}, Database: {Database}",connection.DataSource,connection.Database);
-
                 await command.ExecuteNonQueryAsync(cancellationToken);
 
                 var outJson = outJsonParameter.Value == DBNull.Value
