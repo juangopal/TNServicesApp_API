@@ -22,5 +22,30 @@
 
             return null;
         }
+
+        /// <summary>
+        /// Maps a LOGICAL domain key (the value embedded in the JWT `domain`
+        /// claim and used by the FE's DomainRoute) to the corresponding DB
+        /// name. Used by domain-agnostic endpoints (/api/auth/refresh,
+        /// /api/auth/logout) where there is no {domain} segment in the path.
+        ///
+        ///   "education" → "GradeManagementSystem"
+        ///   "social"    → "SocialDB"
+        ///   "sports"    → "SportsDB"
+        ///
+        /// Keep this in sync with ResolveFromPath above.
+        /// </summary>
+        public static string? ResolveFromDomainKey(string? domainKey)
+        {
+            if (string.IsNullOrWhiteSpace(domainKey)) return null;
+
+            return domainKey.Trim().ToLowerInvariant() switch
+            {
+                "education" => "GradeManagementSystem",
+                "social" => "SocialDB",
+                "sports" => "SportsDB",
+                _ => null
+            };
+        }
     }
 }

@@ -4,9 +4,9 @@ namespace TNServicesApp_API.Repositories.IRepositories
 {
     public interface IDashboardRepository
     {
-        Task<DataAccessResponse> GetSslcDataAsync();
-        Task<DataAccessResponse> GetHscDataAsync();
-        Task<DataAccessResponse> SSLCInsertDataAsync(StudentsInsertRequest sslcData);
-        Task<DataAccessResponse> HSCInsertDataAsync(HSC_InsertRequest hscData);
+        Task<DataAccessResponse<object>> GetSslcDataAsync();
+        Task<DataAccessResponse<object>> GetHscDataAsync();
+        Task<DataAccessResponse<object>> SSLCInsertDataAsync(StudentsInsertRequest sslcData);
+        Task<DataAccessResponse<object>> HSCInsertDataAsync(HSC_InsertRequest hscData);
     }
 }

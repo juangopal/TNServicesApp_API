@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
@@ -9,6 +10,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using TNServicesApp_API.DataAccess;
 using TNServicesApp_API.Extensions;
+using TNServicesApp_API.Repositories.IRepositories;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -30,8 +32,8 @@ if (builder.Environment.IsProduction() &&
         "Set Jwt__Key via environment variables or a secret manager.");
 }
 
-var expiryMinutes = jwtSettingsEarly.GetValue<int?>("ExpiryMinutes") ?? 60;
-var warningMinutes = jwtSettingsEarly.GetValue<int?>("WarningBeforeExpiryMinutes") ?? 2;
+var expiryMinutes = jwtSettingsEarly.GetValue<double?>("ExpiryMinutes") ?? 60;
+var warningMinutes = jwtSettingsEarly.GetValue<double?>("WarningBeforeExpiryMinutes") ?? 2;
 
 if (warningMinutes >= expiryMinutes)
     throw new InvalidOperationException(
@@ -68,6 +70,42 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 if (context.Request.Cookies.ContainsKey("auth_token"))
                     context.Token = context.Request.Cookies["auth_token"];
                 return Task.CompletedTask;
+            },
+
+            OnAuthenticationFailed = context =>
+            {
+                Console.WriteLine($"[AUTH-FAILED] {context.Exception.GetType().Name}: {context.Exception.Message}");
+                return Task.CompletedTask;
+            },
+
+            OnTokenValidated = async context =>
+            {
+                var path = context.HttpContext.Request.Path.Value ?? string.Empty;
+
+                // Refresh rotates the session; logout revokes it. Both manage the row
+                // themselves — running IsSessionActive first would block recovery
+                // from a just-rotated or just-expired token.
+                if (path.EndsWith("/refresh", StringComparison.OrdinalIgnoreCase) ||
+                    path.EndsWith("/logout", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                var sidClaim = context.Principal?.FindFirst("sid")?.Value;
+
+                if (string.IsNullOrEmpty(sidClaim) || !Guid.TryParse(sidClaim, out var sessionId))
+                {
+                    context.Fail("Session ID missing or invalid.");
+                    return;
+                }
+
+                var authRepo = context.HttpContext.RequestServices
+                    .GetRequiredService<IAuthRepository>();
+
+                if (!await authRepo.IsSessionActiveRepo(sessionId))
+                {
+                    context.Fail("Session is no longer active.");
+                }
             }
         };
     });
@@ -185,10 +223,23 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+});
+
 app.UseHttpsRedirection();
 app.UseCors("AllowFrontend");
 app.UseRateLimiter();
 app.UseAuthentication();
+
+app.Use(async (context, next) =>
+{
+    Console.WriteLine($"[PIPELINE] {context.Request.Method} {context.Request.Path}");
+    Console.WriteLine($"[PIPELINE] cookie present: {context.Request.Cookies.ContainsKey("auth_token")}");
+    await next();
+    Console.WriteLine($"[PIPELINE] response status: {context.Response.StatusCode}");
+});
 app.UseAuthorization();
 app.UseAntiforgery();
 
