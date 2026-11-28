@@ -1,6 +1,20 @@
-@TNServicesApp_API_HostAddress = http://localhost:5076
+@api = https://localhost:7011
 
-GET {{TNServicesApp_API_HostAddress}}/weatherforecast/
+### Health (every enabled domain DB reachable)
+GET {{api}}/health
+
+### Public services
+GET {{api}}/api/public/domains
 Accept: application/json
 
-###
+### Login (sets auth_token + XSRF-TOKEN cookies)
+POST {{api}}/api/auth/login
+Content-Type: application/json
+
+{ "username": "user@example.com", "password": "<password>", "domain": "education" }
+
+### Current session
+GET {{api}}/api/auth/session
+
+### Logout (idempotent)
+POST {{api}}/api/auth/logout
