@@ -45,7 +45,8 @@ public sealed class SessionValidator(IStaffAuthStore store, IDomainRegistry doma
         {
             active = null;
         }
-        if (active is null) return new SessionCheck(false, ErrorCodes.SessionInvalid);   // fail closed, don't cache DB errors
+        // [16-12-2026] was SessionInvalid: a database outage is not a dead session. Still fail closed and not cached.
+        if (active is null) return new SessionCheck(false, ErrorCodes.ServiceUnavailable);
 
         // TNS_007 reports only active / not active (no reason), so an ended session is "not valid".
         var check = active.Value ? new SessionCheck(true, ErrorCodes.Ok) : new SessionCheck(false, ErrorCodes.SessionInvalid);

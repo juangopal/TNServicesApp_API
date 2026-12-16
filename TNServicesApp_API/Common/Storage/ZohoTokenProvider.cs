@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 using TNServicesApp_API.Common.Configuration;
+using TNServicesApp_API.Common.Http;
 
 namespace TNServicesApp_API.Common.Storage;
 
@@ -9,16 +10,20 @@ namespace TNServicesApp_API.Common.Storage;
 /// even when many uploads arrive together (single-flight via SemaphoreSlim).
 /// Registered as a singleton; the refresh token never leaves the server.
 /// </summary>
-public sealed class ZohoTokenProvider(IHttpClientFactory httpFactory, IOptions<ZohoWorkDriveOptions> options, ILogger<ZohoTokenProvider> logger)
+public sealed class ZohoTokenProvider(IHttpClientFactory httpFactory, IOptions<StratusOptions> options, ILogger<ZohoTokenProvider> logger)
 {
     public const string HttpClientName = "zoho-accounts";
 
-    private readonly ZohoWorkDriveOptions _o = options.Value;
+    private readonly StratusOptions _o = options.Value;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private string? _token;
     private DateTime _expiresAtUtc;
 
-    public void Invalidate() => _expiresAtUtc = DateTime.MinValue;
+    /// <summary>[16-12-2026] Zoho refused this token. Does nothing when another request has already fetched a newer one.</summary>
+    public void Forget(string refused)
+    {
+        if (_token == refused) _expiresAtUtc = DateTime.MinValue;
+    }
 
     public async Task<string> GetAccessTokenAsync(CancellationToken ct)
     {
@@ -43,9 +48,9 @@ public sealed class ZohoTokenProvider(IHttpClientFactory httpFactory, IOptions<Z
             {
                 response = await http.PostAsync($"{_o.AccountsUrl.TrimEnd('/')}/oauth/v2/token", form, ct);
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
             {
-                throw new StorageUnavailableException("Zoho accounts server is unreachable.", ex);
+                throw new StorageException(ErrorCodes.StorageUnavailable, "Zoho can't be reached from this server.", ex);
             }
 
             using (response)
@@ -55,7 +60,9 @@ public sealed class ZohoTokenProvider(IHttpClientFactory httpFactory, IOptions<Z
                 {
                     // Zoho returns 200 + {"error":"invalid_code"} for bad credentials
                     logger.LogError("Zoho token refresh failed (HTTP {Status}, error {Error})", (int)response.StatusCode, body?.Error);
-                    throw new StorageUnavailableException("Could not obtain a Zoho access token.");
+                    throw new StorageException(ErrorCodes.StorageUnavailable, body?.Error is null
+                        ? "Zoho's sign-in service has a problem right now."
+                        : "Zoho refuses our key. Run Docs/Set-StratusKey.ps1 again.");
                 }
 
                 _token = body.AccessToken;

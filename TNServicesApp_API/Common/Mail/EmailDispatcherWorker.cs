@@ -13,20 +13,20 @@ public sealed class EmailDispatcherWorker(
     EmailQueue queue,
     IServiceScopeFactory scopes,
     IOptions<EmailOptions> options,
+    IOptions<BrevoOptions> brevo,
+    MailMonitor monitor,
     ILogger<EmailDispatcherWorker> logger) : BackgroundService
 {
     private readonly EmailOptions _o = options.Value;
-    private DateOnly _day;
+    private DateTime _day;
     private int _sentToday;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        bool configured;
-        using (var scope = scopes.CreateScope())
-            configured = scope.ServiceProvider.GetRequiredService<IEmailSender>().IsConfigured;
-
-        if (!configured)
-            logger.LogWarning("E-mail sending is DISABLED: Brevo:ApiKey is not configured. Queued messages are discarded.");
+        // [16-12-2026] start-up check: the log says "Mail CONNECTED", "Mail NOT CONNECTED" or "Mail is OFF"
+        var configured = brevo.Value.IsConfigured;
+        if (configured) monitor.CheckAfter(TimeSpan.Zero);
+        else logger.LogWarning("Mail is OFF: Brevo:ApiKey is not configured. Queued messages are discarded.");
 
         try
         {
@@ -35,53 +35,68 @@ public sealed class EmailDispatcherWorker(
                 if (!configured) continue;
                 try
                 {
+                    await WaitForDailyLimitAsync(stoppingToken);
                     await SendOneAsync(item, stoppingToken);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger.LogError(ex, "E-mail {EmailId} could not be processed", item.EmailId);
+                    logger.LogError(ex, "Mail {EmailId} could not be processed", item.Id);
                 }
             }
         }
         catch (OperationCanceledException) { /* shutting down */ }
     }
 
+    /// <summary>
+    /// [16-12-2026] Pauses the whole worker until tomorrow (UTC) once today's limit is used. Before, every extra mail got
+    /// its own timer outside the queue, so memory had no upper limit; now the rest simply waits in the bounded queue.
+    /// </summary>
+    private async Task WaitForDailyLimitAsync(CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        if (now.Date != _day) (_day, _sentToday) = (now.Date, 0);
+        if (_sentToday < _o.DailyLimit) return;
+
+        logger.LogWarning("Mail PAUSED: daily limit reached; sending continues tomorrow (UTC)");
+        await Task.Delay(_day.AddDays(1) - now + TimeSpan.FromMinutes(1), ct);
+        (_day, _sentToday) = (DateTime.UtcNow.Date, 0);
+    }
+
     private async Task SendOneAsync(OutboxItem item, CancellationToken ct)
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        if (today != _day) { _day = today; _sentToday = 0; }
-
-        if (_sentToday >= _o.DailyLimit)
-        {
-            logger.LogWarning("Daily e-mail limit ({Limit}) reached; message {EmailId} deferred to tomorrow", _o.DailyLimit, item.EmailId);
-            RetryLater(item, DateTime.UtcNow.Date.AddDays(1).AddMinutes(5) - DateTime.UtcNow);
-            return;
-        }
-
         item.Attempts++;
         SendResult result;
-        using (var scope = scopes.CreateScope())   // typed HttpClient per batch → handler rotation keeps DNS fresh
+        using (var scope = scopes.CreateScope())   // typed HttpClient per message → handler rotation keeps DNS fresh
             result = await scope.ServiceProvider.GetRequiredService<IEmailSender>().SendAsync(item, ct);
 
         switch (result.Outcome)
         {
             case SendOutcome.Sent:
                 _sentToday++;
+                // [16-12-2026] "accepted" is not "delivered": MailMonitor asks Brevo a few seconds later whether it arrived
+                logger.LogInformation("Mail ACCEPTED by Brevo: {Template} {EmailId}, {Detail}", item.Message.TemplateKey, item.Id, result.Detail ?? "by an earlier try");
+                monitor.Accepted(item, result.Detail);
                 break;
+
+            case SendOutcome.LimitReached:          // [16-12-2026] Brevo says the quota is used: pause, and don't count this try
+                _sentToday = _o.DailyLimit;
+                item.Attempts--;
+                queue.Write(item);
+                break;
+
             case SendOutcome.RetryLater when item.Attempts < _o.MaxAttempts:
                 // base * 2^(attempt-1), capped at 6 hours
                 var delay = TimeSpan.FromSeconds(Math.Min(21_600, _o.RetryBaseDelaySeconds * Math.Pow(2, item.Attempts - 1)));
-                RetryLater(item, delay);
+                logger.LogWarning("Mail {EmailId} not sent ({Reason}); try {Next} of {Max} in {Seconds} s",
+                    item.Id, result.Detail, item.Attempts + 1, _o.MaxAttempts, delay.TotalSeconds);
+                monitor.Failed(item, result.Detail, dropped: false);
+                _ = Task.Delay(delay, ct).ContinueWith(_ => queue.Write(item), TaskContinuationOptions.OnlyOnRanToCompletion);   // doesn't hold up other messages
                 break;
+
             default:
-                logger.LogWarning("E-mail {EmailId} dropped after {Attempts} attempt(s): {Error}", item.EmailId, item.Attempts, result.Error);
+                logger.LogError("Mail {EmailId} DROPPED after {Attempts} attempt(s): {Reason}", item.Id, item.Attempts, result.Detail);
+                monitor.Failed(item, result.Detail, dropped: true);
                 break;
         }
-    }
-
-    /// <summary>Re-queues after a delay without holding up other messages.</summary>
-    private void RetryLater(OutboxItem item, TimeSpan delay)
-    {
-        _ = Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay).ContinueWith(_ => queue.Write(item), TaskScheduler.Default);
     }
 }

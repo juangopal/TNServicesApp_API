@@ -78,11 +78,17 @@ public sealed class SqlDataAccess(IDomainRegistry domains, ILogger<SqlDataAccess
             await connection.OpenAsync(ct);
             await command.ExecuteNonQueryAsync(ct);
         }
-        catch (SqlException ex)
+        catch (SqlException ex) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("The caller has gone.", ex, ct);   // [16-12-2026] page closed, not a database error
+        }
+        // [16-12-2026] InvalidOperationException = no free connection in time (very busy server): also a database problem
+        catch (Exception ex) when (ex is SqlException or InvalidOperationException)
         {
             // Number/line only — message text may contain user data.
+            var sql = ex as SqlException;
             logger.LogError("SQL error {Number} at line {Line} in {Domain}/{Procedure}/{QueryType}",
-                            ex.Number, ex.LineNumber, domain, procedure, queryType);
+                            sql?.Number, sql?.LineNumber, domain, procedure, queryType);
             throw new DataAccessException(procedure, ex);
         }
 
@@ -91,6 +97,6 @@ public sealed class SqlDataAccess(IDomainRegistry domains, ILogger<SqlDataAccess
     }
 }
 
-/// <summary>Wraps SqlException so the global handler can answer with a generic DB error.</summary>
+/// <summary>Wraps database failures so the global handler can answer with a generic DB error.</summary>
 public sealed class DataAccessException(string procedure, Exception inner)
     : Exception($"Database call failed: {procedure}", inner);

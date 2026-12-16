@@ -1,7 +1,9 @@
 ﻿using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using TNServicesApp_API.Common.Auth;
@@ -70,8 +72,11 @@ public static class SecurityServiceExtensions
                     {
                         ctx.HandleResponse();
                         var code = ctx.HttpContext.Items[AuthFailureCodeKey] as string ?? ErrorCodes.AuthRequired;
-                        if (code != ErrorCodes.AuthRequired) AuthCookies.ClearAll(ctx.Response);   // dead token: remove it
-                        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                        // [16-12-2026] session couldn't be checked (DB down) → 503, request still refused. The cookie is kept
+                        // because the app's logout needs it to end the session row once the DB is back.
+                        var unavailable = code == ErrorCodes.ServiceUnavailable;
+                        if (code != ErrorCodes.AuthRequired && !unavailable) AuthCookies.ClearAll(ctx.Response);   // dead token: remove it
+                        ctx.Response.StatusCode = unavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status401Unauthorized;
                         await ctx.Response.WriteAsJsonAsync(ApiResponse.Fail(code));
                     },
                     OnForbidden = async ctx =>
@@ -124,8 +129,9 @@ public static class SecurityServiceExtensions
                     QueueLimit = 0
                 }));
 
+            // [16-12-2026] "Stay signed in" counts per person (was per address: an office behind one address shared its 10 tries)
             o.AddPolicy(RateLimitPolicies.Login, ctx =>
-                RateLimitPartition.GetSlidingWindowLimiter("ip:" + (ClientInfo.GetIp(ctx) ?? "?"), _ => new SlidingWindowRateLimiterOptions
+                RateLimitPartition.GetSlidingWindowLimiter(PartitionKey(ctx), _ => new SlidingWindowRateLimiterOptions
                 {
                     PermitLimit = rl.LoginPermitPerMinute,
                     Window = TimeSpan.FromMinutes(1),
@@ -146,11 +152,18 @@ public static class SecurityServiceExtensions
         //    PostConfigure: must run AFTER AddControllers' own defaults, which would overwrite it. ──
         services.PostConfigure<ApiBehaviorOptions>(o => o.InvalidModelStateResponseFactory = ctx =>
         {
+            // [16-12-2026] a body over the size limit can't be read, so MVC only sees "invalid form" → say what is really wrong
+            var request = ctx.HttpContext.Request;
+            if (request.ContentLength > ctx.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize)
+                return PermissionAccessAttribute.Deny(ErrorCodes.PayloadTooLarge);
+
+            // [16-12-2026] for an unreadable body MVC adds "The request field is required": computer talk about our parameter name
+            var body = ctx.ActionDescriptor.Parameters.FirstOrDefault(p => p.BindingInfo?.BindingSource == BindingSource.Body)?.Name;
             var errors = ctx.ModelState
-                .Where(kv => kv.Value?.Errors.Count > 0)
+                .Where(kv => kv.Value?.Errors.Count > 0 && kv.Key != body)
                 .ToDictionary(
                     kv => JsonName(kv.Key),
-                    kv => kv.Value!.Errors.Select(e => string.IsNullOrWhiteSpace(e.ErrorMessage) ? "Invalid value." : e.ErrorMessage).ToArray());
+                    kv => kv.Value!.Errors.Select(e => string.IsNullOrWhiteSpace(e.ErrorMessage) ? "Please check this." : e.ErrorMessage).ToArray());
             return new BadRequestObjectResult(ApiResponse.Fail(ErrorCodes.ValidationFailed, errors: errors));
         });
 
@@ -178,6 +191,10 @@ public static class SecurityServiceExtensions
         if (!app.Environment.IsDevelopment()) app.UseHsts();
         app.UseHttpsRedirection();
         app.UseCors(CorsPolicy);
+        // [16-12-2026] CORS doesn't cover WebSockets, so other websites are refused here (cross-site WebSocket hijacking)
+        var webSockets = new WebSocketOptions();
+        foreach (var origin in app.Configuration.GetSection("AllowedOrigins").Get<string[]>() ?? []) webSockets.AllowedOrigins.Add(origin);
+        app.UseWebSockets(webSockets);
         app.UseAuthentication();
         app.UseRateLimiter();          // after auth → partitions by user id
         app.UseAuthorization();
@@ -185,7 +202,7 @@ public static class SecurityServiceExtensions
     }
 
     private static string PartitionKey(HttpContext ctx) =>
-        ctx.User.GetUserId() is { } uid ? "u:" + ctx.User.GetDomain() + ":" + uid : "ip:" + (ClientInfo.GetIp(ctx) ?? "?");
+        ctx.User.GetUserId() is { } uid ? "u:" + ctx.User.GetDomain() + ":" + uid : "ip:" + ClientInfo.GetNetwork(ctx);
 
     private static void Fail(TokenValidatedContext ctx, string code)
     {

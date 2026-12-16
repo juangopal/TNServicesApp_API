@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using TNServicesApp_API.Common.Configuration;
 using TNServicesApp_API.Common.Data;
 using TNServicesApp_API.Common.Http;
+using TNServicesApp_API.Common.Mail;
 using TNServicesApp_API.Common.Realtime;
 using TNServicesApp_API.Common.Security;
 
@@ -18,7 +19,8 @@ public interface IAuthService
 {
     Task<AuthOutcome> LoginAsync(LoginRequest request, HttpContext http, CancellationToken ct);
     Task<AuthOutcome> RefreshAsync(ClaimsPrincipal user, HttpContext http, CancellationToken ct);
-    Task LogoutAsync(HttpContext http, CancellationToken ct);
+    /// <returns>[16-12-2026] false = the database couldn't be reached, so the session row is still open (caller should retry).</returns>
+    Task<bool> LogoutAsync(HttpContext http);
     SessionInfo? GetSession(ClaimsPrincipal user);
 }
 
@@ -37,6 +39,7 @@ public sealed class AuthService(
     IPasswordHasher<object> hasher,
     ISessionValidator sessions,
     IRealtimeNotifier realtime,
+    IEmailQueue mail,
     LoginThrottle throttle,
     IOptions<JwtOptions> jwtOptions,
     ILogger<AuthService> logger) : IAuthService
@@ -85,6 +88,9 @@ public sealed class AuthService(
         // The new browser hasn't opened its WebSocket yet, so only the OLD connections are in the group.
         await realtime.SessionReplacedAsync(domain, userId);
 
+        // [16-12-2026] sign-in e-mail: only queued here and sent in the background, so a mail problem can't slow down or block a sign-in
+        mail.Enqueue(EmailTemplates.NewSignInAlert(staff.Email, staff.Name, DateTime.UtcNow, ClientInfo.DescribeDevice(http), ClientInfo.GetIp(http)));
+
         return new(ErrorCodes.Ok, ToSession(staff.Name, staff.Email, staff.Role, domain, issued.ExpiresAtUtc), issued);
     }
 
@@ -124,29 +130,33 @@ public sealed class AuthService(
         return new(ErrorCodes.Ok, ToSession(staff.Name, staff.Email, staff.Role, domain!, issued.ExpiresAtUtc), issued);
     }
 
-    public async Task LogoutAsync(HttpContext http, CancellationToken ct)
+    public async Task<bool> LogoutAsync(HttpContext http)
     {
         var token = http.Request.Cookies[AuthCookies.AuthToken];
-        if (string.IsNullOrEmpty(token)) return;
+        if (string.IsNullOrEmpty(token)) return true;   // [16-12-2026] nothing to end
 
         // Signature must be valid (lifetime may have passed) — forged tokens revoke nothing.
         var principal = await jwt.ReadIgnoringLifetimeAsync(token);
         var sid = principal?.GetSessionId();
         var domain = principal?.GetDomain();
-        if (sid is null || !domains.IsEnabled(domain)) return;
+        if (sid is null || !domains.IsEnabled(domain)) return true;   // [16-12-2026] forged/unknown: nothing to end
 
+        var ended = true;
         try
         {
-            await store.EndSessionAsync(domain!, sid.Value, TokenHasher.Sha256Hex(token), ClientInfo.GetUserAgent(http), ClientInfo.GetIp(http), ct);
+            // [16-12-2026] None: the sign-out is finished even when the browser is closed at this moment
+            await store.EndSessionAsync(domain!, sid.Value, TokenHasher.Sha256Hex(token), ClientInfo.GetUserAgent(http), ClientInfo.GetIp(http), CancellationToken.None);
         }
         catch (DataAccessException)
         {
-            // Cookie is still cleared by the caller; the session expires on its own.
+            // [16-12-2026] was "cookie cleared, row left open": now reported, so the app retries until the row is ended
+            ended = false;
             logger.LogWarning("Logout could not end the session in the database");
         }
 
         sessions.MarkEnded([sid.Value], ErrorCodes.SessionEnded);
-        await realtime.SessionEndedAsync([sid.Value], ErrorCodes.SessionEnded);
+        await realtime.SessionEndedAsync(sid.Value, ErrorCodes.SessionEnded);
+        return ended;
     }
 
     /// <summary>Current session from the (already DB-validated) token — no extra DB call.</summary>

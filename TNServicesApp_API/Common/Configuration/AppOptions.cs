@@ -37,8 +37,10 @@ public sealed class BrevoOptions
     /// <summary>Set with: dotnet user-secrets set "Brevo:ApiKey" "xkeysib-..."</summary>
     public string ApiKey { get; set; } = string.Empty;
     public string BaseUrl { get; set; } = "https://api.brevo.com/v3/";
-    [EmailAddress] public string SenderEmail { get; set; } = "noreply@example.com";
+    [Required, EmailAddress] public string SenderEmail { get; set; } = string.Empty;   // must be a verified sender in Brevo
     public string SenderName { get; set; } = "TN Services";
+    /// <summary>[16-12-2026] Development only: EVERY mail goes to this inbox instead of the (dummy) staff address. Kept in User Secrets.</summary>
+    [EmailAddress] public string? TestRecipient { get; set; }
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(ApiKey) && !ApiKey.StartsWith("REPLACE", StringComparison.OrdinalIgnoreCase);
@@ -48,30 +50,39 @@ public sealed class EmailOptions
 {
     public const string Section = "Email";
     [Range(1, 100000)] public int DailyLimit { get; set; } = 300;          // Brevo free tier
-    [Range(1, 100)] public int BatchSize { get; set; } = 10;
-    [Range(5, 3600)] public int PollSeconds { get; set; } = 30;
     [Range(1, 20)] public int MaxAttempts { get; set; } = 5;
     [Range(5, 3600)] public int RetryBaseDelaySeconds { get; set; } = 60;
 }
 
-/// <summary>Zoho WorkDrive (India DC by default). Secrets via User Secrets.</summary>
-public sealed class ZohoWorkDriveOptions
+/// <summary>[16-12-2026] File storage: Zoho Catalyst Stratus, India. The three key values come from Docs/Set-StratusKey.ps1 (User Secrets).</summary>
+public sealed class StratusOptions
 {
-    public const string Section = "ZohoWorkDrive";
+    public const string Section = "Stratus";
+    private const string DevelopmentEnding = "-development";
+
     public string ClientId { get; set; } = string.Empty;
     public string ClientSecret { get; set; } = string.Empty;
     public string RefreshToken { get; set; } = string.Empty;
-    /// <summary>WorkDrive folder (resource id) where uploads are stored.</summary>
-    public string ParentFolderId { get; set; } = string.Empty;
+    /// <summary>As shown in the Zoho console. The test bucket's name ends in "-development", the live one's doesn't.</summary>
+    public string BucketUrl { get; set; } = string.Empty;
+    public string ProjectId { get; set; } = string.Empty;
     public string AccountsUrl { get; set; } = "https://accounts.zoho.in";
-    public string ApiBaseUrl { get; set; } = "https://www.zohoapis.in/workdrive/api/v1";
-    /// <summary>{0} = resource id</summary>
-    public string DownloadUrlTemplate { get; set; } = "https://download.zoho.in/v1/workdrive/download/{0}";
+    public string ApiUrl { get; set; } = "https://api.catalyst.zoho.in";
 
-    public bool IsConfigured =>
-        !string.IsNullOrWhiteSpace(ClientId) && !ClientId.StartsWith("REPLACE", StringComparison.OrdinalIgnoreCase) &&
-        !string.IsNullOrWhiteSpace(ClientSecret) && !string.IsNullOrWhiteSpace(RefreshToken) &&
-        !string.IsNullOrWhiteSpace(ParentFolderId);
+    // Our own limits, a little below Zoho's free ones (1,000 uploads, 10,000 downloads a month, 5 GB). Raise them with a paid plan.
+    [Range(0, int.MaxValue)] public int UploadLimit { get; set; } = 950;
+    [Range(0, int.MaxValue)] public int DownloadLimit { get; set; } = 9_500;
+    [Range(0, int.MaxValue)] public int StoredMbLimit { get; set; } = 4_900;
+    /// <summary>Where the usage is remembered. Empty = C:\ProgramData\TNServicesApp.</summary>
+    public string UsageFile { get; set; } = string.Empty;
+
+    public long StoredBytesLimit => StoredMbLimit * 1024L * 1024L;
+    public string BucketHost => Uri.TryCreate(BucketUrl, UriKind.Absolute, out var url) ? url.Host : string.Empty;
+    public bool IsDevelopmentBucket => BucketHost.Split('.')[0].EndsWith(DevelopmentEnding, StringComparison.Ordinal);
+    public string BucketName => IsDevelopmentBucket ? BucketHost.Split('.')[0][..^DevelopmentEnding.Length] : BucketHost.Split('.')[0];
+
+    public bool IsConfigured => BucketHost.Length > 0 &&
+        Array.TrueForAll([ClientId, ClientSecret, RefreshToken, ProjectId], v => v.Length > 0 && !v.StartsWith("REPLACE", StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>

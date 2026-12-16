@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http.Features;
 using TNServicesApp_API.Common.Data;
 using TNServicesApp_API.Common.Http;
+using TNServicesApp_API.Common.Storage;
 
 namespace TNServicesApp_API.Common.Security;
 
@@ -25,6 +26,7 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
             BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => ErrorCodes.PayloadTooLarge,
             BadHttpRequestException => ErrorCodes.InvalidInput,
             DataAccessException => ErrorCodes.DbError,
+            StorageException e => e.Code,   // [16-12-2026] its reason is already in the log
             _ => ErrorCodes.ServerError
         };
 

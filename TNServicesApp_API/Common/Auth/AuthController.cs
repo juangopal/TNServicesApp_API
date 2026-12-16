@@ -57,13 +57,16 @@ public sealed class AuthController(IAuthService auth, IAntiforgery antiforgery) 
         return Success(outcome.Session!, "Session extended.");
     }
 
-    /// <summary>Always succeeds and always clears cookies (idempotent).</summary>
+    /// <summary>
+    /// Idempotent; clears the cookies. [16-12-2026] Exception: database unreachable → 503 and the cookie is kept, because
+    /// it is needed to end the session row. The app stays signed out and retries until this succeeds.
+    /// </summary>
     [HttpPost("logout")]
     [AllowAnonymous]
     [IgnoreAntiforgeryToken]          // must work even if the CSRF cookie is gone; it only ends the caller's own session
-    public async Task<IActionResult> Logout(CancellationToken ct)
+    public async Task<IActionResult> Logout()
     {
-        await auth.LogoutAsync(HttpContext, ct);
+        if (!await auth.LogoutAsync(HttpContext)) return Failure(ErrorCodes.ServiceUnavailable);
         AuthCookies.ClearAll(Response);
         return Success("Signed out successfully.");
     }

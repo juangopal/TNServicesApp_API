@@ -28,6 +28,7 @@ if (builder.Environment.IsDevelopment())
 }
 
 var app = builder.Build();
+Console.WriteLine($"Current Environment: {app.Environment.EnvironmentName}");
 
 app.UseAppSecurity();       // forwarded headers → errors → headers → HTTPS → CORS → authN → rate limit → authZ
 app.UseResponseCompression();
@@ -37,9 +38,10 @@ if (app.Environment.IsDevelopment())
     app.UseSwagger();
     app.UseSwaggerUI();
 }
+//https://localhost:7011/swagger/index.html
 
-app.MapControllers();
-app.MapHub<NotificationHub>(NotificationHub.Path);
+app.MapControllers().RequireAuthorization();   // [16-12-2026] safe by default: an open endpoint must say [AllowAnonymous]
+app.MapHub<NotificationHub>(NotificationHub.Path, o => o.CloseOnAuthenticationExpiration = true);   // [16-12-2026] a socket never outlives its session
 app.MapHealthChecks("/health", new HealthCheckOptions { ResponseWriter = (ctx, r) => ctx.Response.WriteAsync(r.Status.ToString()) })
    .AllowAnonymous()
    .DisableRateLimiting();
