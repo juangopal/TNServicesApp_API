@@ -9,30 +9,52 @@ namespace TNServicesApp_API.Common.Storage;
 /// Caches the Zoho access token (≈1 hour) in memory and refreshes it once,
 /// even when many uploads arrive together (single-flight via SemaphoreSlim).
 /// Registered as a singleton; the refresh token never leaves the server.
+/// [20-12-2026] In its last 5 minutes the key is renewed in the background while requests keep using it, so no upload or
+/// photo waits for Zoho's sign-in service (that wait was ~0.3 - 0.8 s once an hour).
 /// </summary>
 public sealed class ZohoTokenProvider(IHttpClientFactory httpFactory, IOptions<StratusOptions> options, ILogger<ZohoTokenProvider> logger)
 {
     public const string HttpClientName = "zoho-accounts";
 
     private readonly StratusOptions _o = options.Value;
+    private static readonly TimeSpan RenewEarly = TimeSpan.FromMinutes(5);   // [20-12-2026]
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private int _renewing;   // [20-12-2026] 1 = a background renewal is running
     private string? _token;
     private DateTime _expiresAtUtc;
+    private DateTime _renewAtUtc;   // [20-12-2026] from here on a background renewal starts (never earlier than half its life)
 
     /// <summary>[16-12-2026] Zoho refused this token. Does nothing when another request has already fetched a newer one.</summary>
     public void Forget(string refused)
     {
-        if (_token == refused) _expiresAtUtc = DateTime.MinValue;
+        if (_token == refused) _expiresAtUtc = _renewAtUtc = DateTime.MinValue;   // [20-12-2026] + _renewAtUtc
     }
 
     public async Task<string> GetAccessTokenAsync(CancellationToken ct)
     {
-        if (_token is not null && DateTime.UtcNow < _expiresAtUtc) return _token;
+        var now = DateTime.UtcNow;
+        if (_token is { } token && now < _expiresAtUtc)
+        {
+            // [20-12-2026] close to its end: one background renewal (errors are logged inside; the next request tries again)
+            if (now >= _renewAtUtc && Interlocked.Exchange(ref _renewing, 1) == 0)
+                _ = Task.Run(async () =>
+                {
+                    try { await RenewAsync(CancellationToken.None); }
+                    catch (Exception) { /* logged in RenewAsync */ }
+                    finally { Volatile.Write(ref _renewing, 0); }
+                });
+            return token;
+        }
+        return await RenewAsync(ct);
+    }
 
+    /// <summary>[20-12-2026] Was the second half of GetAccessTokenAsync. One renewal at a time; a fresh key is reused.</summary>
+    private async Task<string> RenewAsync(CancellationToken ct)
+    {
         await _gate.WaitAsync(ct);
         try
         {
-            if (_token is not null && DateTime.UtcNow < _expiresAtUtc) return _token;
+            if (_token is not null && DateTime.UtcNow < _renewAtUtc) return _token;   // someone else just renewed it
 
             var http = httpFactory.CreateClient(HttpClientName);
             using var form = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -67,7 +89,9 @@ public sealed class ZohoTokenProvider(IHttpClientFactory httpFactory, IOptions<S
 
                 _token = body.AccessToken;
                 // refresh 2 minutes early so an in-flight request never uses an expired token
-                _expiresAtUtc = DateTime.UtcNow.AddSeconds(Math.Max(60, body.ExpiresIn - 120));
+                var lifetime = TimeSpan.FromSeconds(Math.Max(60, body.ExpiresIn - 120));
+                _expiresAtUtc = DateTime.UtcNow + lifetime;
+                _renewAtUtc = _expiresAtUtc - TimeSpan.FromTicks(Math.Min(RenewEarly.Ticks, lifetime.Ticks / 2));   // [20-12-2026]
                 return _token;
             }
         }

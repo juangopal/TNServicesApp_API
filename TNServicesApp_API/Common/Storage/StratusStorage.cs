@@ -9,7 +9,7 @@ using TNServicesApp_API.Common.Http;
 namespace TNServicesApp_API.Common.Storage;
 
 /// <param name="Length">null when Zoho doesn't say how big the answer is.</param>
-public sealed record FileDownload(Stream Content, long? Length, string Name, string ContentType);
+public sealed record FileDownload(Stream Content, long? Length);   // [27-12-2026] - Name, ContentType: only "My files" sent them on
 
 /// <param name="code">What the user gets to see (ErrorCodes).</param>
 /// <param name="problem">Plain words for the status card and the log, without keys or file names.</param>
@@ -24,10 +24,9 @@ public sealed class StorageException(string code, string problem, Exception? inn
 /// </summary>
 public interface IFileStorage
 {
-    Task<StoredFile> SaveAsync(string folder, IFormFile file, CancellationToken ct);
-    Task<IReadOnlyList<StoredFile>> ListAsync(string folder, CancellationToken ct);
-    /// <summary>Is the file there, and is a download still within our limit? Uses up no download.</summary>
-    Task CheckDownloadAsync(string folder, string id, CancellationToken ct);
+    // [27-12-2026] - SaveAsync(folder, IFormFile), ListAsync, CheckDownloadAsync: only "My files" used them (removed)
+    /// <summary>[20-12-2026] Bytes the caller has already checked and cleaned (a photo: PhotoStore).</summary>
+    Task<StoredFile> SaveAsync(string folder, string name, string contentType, byte[] content, CancellationToken ct);
     Task<FileDownload> OpenAsync(string folder, string id, CancellationToken ct);
     Task DeleteAsync(string folder, string id, CancellationToken ct);
     /// <summary>Can the bucket be used? Uses up no upload or download.</summary>
@@ -44,59 +43,40 @@ public sealed class StratusStorage(HttpClient http, ZohoTokenProvider tokens, St
 
     private readonly StratusOptions _o = options.Value;
 
-    public Task<StoredFile> SaveAsync(string folder, IFormFile file, CancellationToken ct) => TrackAsync("upload", async () =>
+    // [20-12-2026] a cleaned photo (PhotoStore); the same upload as above, from memory. [27-12-2026] now the only upload: the one of any
+    // file (FileRules) went with "My files"
+    public Task<StoredFile> SaveAsync(string folder, string name, string contentType, byte[] content, CancellationToken ct) =>
+        TrackAsync("upload", () => PutAsync(folder, name, contentType, content.Length, () => new ByteArrayContent(content), ct));
+
+    /// <summary>[20-12-2026] Was inside SaveAsync; now shared by both uploads. Counts the upload BEFORE sending it.</summary>
+    private async Task<StoredFile> PutAsync(string folder, string name, string contentType, long length, Func<HttpContent> body, CancellationToken ct)
     {
-        var (name, contentType) = FileRules.Check(file);
-        usage.ReserveUpload(file.Length);
+        usage.ReserveUpload(length);
         try
         {
-            var saved = StoredFile.New(name, file.Length);
-            using var _ = await SendAsync(() => new HttpRequestMessage(HttpMethod.Put, FileUrl(folder, saved.Id))
+            var saved = StoredFile.New(name, length);
+            using var _ = await SendAsync(() =>
             {
-                // opened again for a second try; streamed, so a big file never sits in memory
-                Content = new StreamContent(file.OpenReadStream()) { Headers = { ContentType = new MediaTypeHeaderValue(contentType) } }
+                var content = body();
+                content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+                return new HttpRequestMessage(HttpMethod.Put, FileUrl(folder, saved.Id)) { Content = content };
             }, Transfer, ct);
             return saved;
         }
         catch
         {
-            usage.Freed(file.Length);   // nothing was stored; the upload itself stays counted, as Zoho may have counted it
+            usage.Freed(length);   // nothing was stored; the upload itself stays counted, as Zoho may have counted it
             throw;
         }
-    });
-
-    public async Task<IReadOnlyList<StoredFile>> ListAsync(string folder, CancellationToken ct)
-    {
-        var files = new List<StoredFile>();
-        string? next = null;
-        do
-        {
-            var page = await ListPageAsync(folder, next, ct);
-            foreach (var f in page.Contents)
-                if (f.Key.StartsWith(folder, StringComparison.Ordinal) && !usage.IsDeleted(f.Key) && StoredFile.FromId(f.Key[folder.Length..], f.Size) is { } file)
-                    files.Add(file);   // anything else was added by hand in Zoho
-            next = page.Truncated ? page.Next : null;
-        } while (next is not null);
-
-        files.Reverse();   // Zoho sorts by name = oldest first
-        return files;
-    }
-
-    public async Task CheckDownloadAsync(string folder, string id, CancellationToken ct)
-    {
-        usage.RequireDownloadLeft();
-        await FindAsync(folder, id, ct);
     }
 
     public Task<FileDownload> OpenAsync(string folder, string id, CancellationToken ct) => TrackAsync("download", async () =>
     {
-        var file = StoredFile.FromId(id) ?? throw NotFound();
-        if (usage.IsDeleted(folder + id)) throw NotFound();
+        if (StoredFile.FromId(id) is null || usage.IsDeleted(folder + id)) throw NotFound();   // [27-12-2026] one check (the name went with My files)
         usage.ReserveDownload();
         // ResponseHeadersRead: the bytes flow straight to the user. ASP.NET closes the stream, which also frees the connection.
         var response = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, FileUrl(folder, id)), Quick, ct, HttpCompletionOption.ResponseHeadersRead);
-        return new FileDownload(await response.Content.ReadAsStreamAsync(ct), response.Content.Headers.ContentLength,
-            file.Name, FileRules.ContentTypeOf(file.Name));
+        return new FileDownload(await response.Content.ReadAsStreamAsync(ct), response.Content.Headers.ContentLength);   // [27-12-2026] - name, type
     });
 
     public Task DeleteAsync(string folder, string id, CancellationToken ct) => TrackAsync("delete", async () =>

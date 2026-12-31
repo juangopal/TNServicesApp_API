@@ -43,5 +43,13 @@ public sealed class LoginThrottle(IMemoryCache cache, IOptions<AuthOptions> opti
         return true;
     }
 
-    public void Reset(string domain, string login) => cache.Remove(CountKey(domain, login));
+    /// <summary>
+    /// Forgets the wrong passwords. [17-12-2026] Also lifts a lock: after forgot password the person proved the mailbox
+    /// and the guessed password no longer exists (was: only the count, so the new password stayed locked for 15 min).
+    /// </summary>
+    public void Reset(string domain, string login)
+    {
+        cache.Remove(CountKey(domain, login));
+        cache.Remove(LockKey(domain, login));
+    }
 }

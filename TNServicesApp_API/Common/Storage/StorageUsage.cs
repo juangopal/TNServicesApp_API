@@ -10,7 +10,7 @@ public sealed record UsageTotals(long StoredBytes, int Uploads, int Downloads);
 /// <summary>
 /// [16-12-2026] Counts what we use, because Zoho doesn't tell and going over a free limit costs money.
 /// Uploads and downloads are summed over the last 31 days: whichever day Zoho's month starts, we stay below its limit.
-/// Kept in one small file so a restart doesn't forget it (one API server only, see Deployment_Notes.txt).
+/// Kept in one small file so a restart doesn't forget it (one API server only, see docs/DEPLOYMENT_GUIDE.txt part B; [26-12-2026] file renamed).
 /// </summary>
 public sealed class StorageUsage
 {
@@ -58,10 +58,7 @@ public sealed class StorageUsage
         return true;
     });
 
-    public void RequireDownloadLeft()
-    {
-        if (Current().Downloads >= _o.DownloadLimit) throw LimitReached();
-    }
+    // [27-12-2026] - RequireDownloadLeft: only "My files" checked before a download (ReserveDownload below still keeps the limit)
 
     public void ReserveDownload() => Change(used =>
     {

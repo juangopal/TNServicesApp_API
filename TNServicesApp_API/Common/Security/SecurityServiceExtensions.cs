@@ -48,11 +48,21 @@ public static class SecurityServiceExtensions
                 {
                     OnMessageReceived = ctx =>
                     {
-                        ctx.Token = ctx.Request.Cookies[AuthCookies.AuthToken];   // header tokens are ignored
+                        // header tokens are ignored. [20-12-2026] one cookie per account: the tab's key names its own (AuthCookies)
+                        ctx.Token = AuthCookies.GetAuth(ctx.Request);
                         return Task.CompletedTask;
                     },
                     OnTokenValidated = async ctx =>
                     {
+                        // [20-12-2026] a sign-in belongs to one tab (TabKey). The cookie was found by this tab's key, so the key
+                        // matches; checked again in constant time anyway (costs no database read). A tab without a key or
+                        // without its cookie never gets here: no token = 401 AUTH_REQUIRED.
+                        if (ctx.Principal is null || !TabKey.Matches(ctx.Principal, TabKey.From(ctx.Request)))
+                        {
+                            Fail(ctx, ErrorCodes.SessionInvalid);
+                            return;
+                        }
+
                         var sid = ctx.Principal?.GetSessionId();
                         var domain = ctx.Principal?.GetDomain();
                         if (sid is null || domain is null || ctx.Principal?.GetUserId() is null) { Fail(ctx, ErrorCodes.SessionInvalid); return; }
@@ -75,7 +85,8 @@ public static class SecurityServiceExtensions
                         // [16-12-2026] session couldn't be checked (DB down) → 503, request still refused. The cookie is kept
                         // because the app's logout needs it to end the session row once the DB is back.
                         var unavailable = code == ErrorCodes.ServiceUnavailable;
-                        if (code != ErrorCodes.AuthRequired && !unavailable) AuthCookies.ClearAll(ctx.Response);   // dead token: remove it
+                        // dead token: remove it. [20-12-2026] only THIS tab's cookie; the browser's other accounts keep theirs
+                        if (code != ErrorCodes.AuthRequired && !unavailable) AuthCookies.ClearAuth(ctx.HttpContext);
                         ctx.Response.StatusCode = unavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status401Unauthorized;
                         await ctx.Response.WriteAsJsonAsync(ApiResponse.Fail(code));
                     },
@@ -89,23 +100,16 @@ public static class SecurityServiceExtensions
 
         services.AddAuthorization();
 
-        // ── CSRF (double-submit, bound to the user's identity) ──
-        services.AddAntiforgery(o =>
-        {
-            o.HeaderName = AuthCookies.XsrfHeader;
-            o.Cookie.Name = AuthCookies.AntiforgeryCookie;
-            o.Cookie.HttpOnly = true;
-            o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-            o.Cookie.SameSite = SameSiteMode.Strict;
-            o.SuppressXFrameOptionsHeader = true;   // set by SecurityHeadersMiddleware
-        });
+        // ── CSRF ── [20-12-2026] no antiforgery cookie any more: one shared cookie can't belong to several people signed in
+        // in one browser. Every change needs this tab's secret key in the X-Tab-Key header (TabKey.From takes no ?tk= for
+        // POST / PUT / DELETE), which another website can neither read nor send (CORS + SameSite=Strict cookies).
 
         // ── CORS: only the configured front-end origins, with cookies ──
         var origins = config.GetSection("AllowedOrigins").Get<string[]>() ?? [];
         services.AddCors(o => o.AddPolicy(CorsPolicy, p => p
             .WithOrigins(origins)
             .WithMethods("GET", "POST", "PUT", "DELETE")
-            .WithHeaders("Content-Type", AuthCookies.XsrfHeader, "X-Requested-With", "X-SignalR-User-Agent")
+            .WithHeaders("Content-Type", "X-Requested-With", "X-SignalR-User-Agent", TabKey.Header)   // [20-12-2026] + tab key, - CSRF header
             .AllowCredentials()
             .SetPreflightMaxAge(TimeSpan.FromHours(1))));
 

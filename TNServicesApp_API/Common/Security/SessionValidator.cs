@@ -17,13 +17,13 @@ public interface ISessionValidator
 }
 
 /// <summary>
-/// Validates the session behind every authenticated request against the DOMAIN's own
-/// UserSessions table (TNS_007 'is-session-active'). A positive answer is cached for a few
-/// seconds and revocations done by this API are pushed into the cache instantly, so the DB
-/// sees ~1 lookup per session per window instead of one per request (O(1) memory per session).
+/// Validates the session behind every authenticated request against the DOMAIN's own dbo.UserSessions
+/// ([17-12-2026] TNS_008 'session-active', one index read; was TNS_007 'is-session-active'). A positive answer is cached
+/// for a few seconds and revocations done by this API are pushed into the cache instantly, so the DB sees ~1 lookup per
+/// session per window instead of one per request (O(1) memory per session).
 /// Session ids are GUIDs, unique across all domains, so one cache serves every domain.
 /// </summary>
-public sealed class SessionValidator(IStaffAuthStore store, IDomainRegistry domains, IMemoryCache cache, IOptions<AuthOptions> options)
+public sealed class SessionValidator(AuthStore store, IDomainRegistry domains, IMemoryCache cache, IOptions<AuthOptions> options)
     : ISessionValidator
 {
     private readonly TimeSpan _activeTtl = TimeSpan.FromSeconds(options.Value.SessionCacheSeconds);
@@ -36,20 +36,28 @@ public sealed class SessionValidator(IStaffAuthStore store, IDomainRegistry doma
         if (cache.TryGetValue(Key(sessionId), out SessionCheck cached)) return cached;
         if (!domains.IsEnabled(domain)) return new SessionCheck(false, ErrorCodes.DomainUnavailable);
 
-        bool? active;
+        string code;
         try
         {
-            active = await store.IsSessionActiveAsync(domain, sessionId, ct);
+            code = (await store.SessionActiveAsync(domain, sessionId, ct)).Code;
         }
         catch (DataAccessException)
         {
-            active = null;
+            code = ErrorCodes.DbError;
         }
-        // [16-12-2026] was SessionInvalid: a database outage is not a dead session. Still fail closed and not cached.
-        if (active is null) return new SessionCheck(false, ErrorCodes.ServiceUnavailable);
 
-        // TNS_007 reports only active / not active (no reason), so an ended session is "not valid".
-        var check = active.Value ? new SessionCheck(true, ErrorCodes.Ok) : new SessionCheck(false, ErrorCodes.SessionInvalid);
+        // [17-12-2026] the database now says WHY a session is over: replaced by a new sign-in, signed out, switched off...
+        var check = code switch
+        {
+            ErrorCodes.Ok => new SessionCheck(true, ErrorCodes.Ok),
+            ErrorCodes.SessionInvalid or ErrorCodes.SessionReplaced or ErrorCodes.SessionEnded
+                or ErrorCodes.SessionRevoked or ErrorCodes.SessionExpired
+                or ErrorCodes.SessionAccountChanged                                     // [18-12-2026] change 017
+                or ErrorCodes.SessionPasswordChanged => new SessionCheck(false, code),  // [20-12-2026] change 019
+            // [16-12-2026] a database outage is not a dead session: still refused (fail closed), but not cached
+            _ => new SessionCheck(false, ErrorCodes.ServiceUnavailable)
+        };
+        if (check.Code == ErrorCodes.ServiceUnavailable) return check;
 
         if (!check.IsActive || _activeTtl > TimeSpan.Zero)
             cache.Set(Key(sessionId), check, new MemoryCacheEntryOptions

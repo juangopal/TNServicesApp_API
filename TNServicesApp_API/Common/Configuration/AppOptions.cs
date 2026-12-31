@@ -39,11 +39,35 @@ public sealed class BrevoOptions
     public string BaseUrl { get; set; } = "https://api.brevo.com/v3/";
     [Required, EmailAddress] public string SenderEmail { get; set; } = string.Empty;   // must be a verified sender in Brevo
     public string SenderName { get; set; } = "TN Services";
-    /// <summary>[16-12-2026] Development only: EVERY mail goes to this inbox instead of the (dummy) staff address. Kept in User Secrets.</summary>
+    /// <summary>
+    /// [16-12-2026] Development only, kept in User Secrets. [17-12-2026] Every mail goes to the person AND a hidden copy (Bcc) to
+    /// this inbox (was: to this inbox instead of the person), so the owner can follow several accounts' sign-ins.
+    /// </summary>
     [EmailAddress] public string? TestRecipient { get; set; }
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(ApiKey) && !ApiKey.StartsWith("REPLACE", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// [17-12-2026] Key for data the database must keep unreadable (mails waiting in the outbox; later Aadhaar numbers).
+/// 32 random bytes in base64, kept in User Secrets / the server's environment, never in a file of the project:
+///   dotnet user-secrets set "Crypto:DataKey" "&lt;base64 of 32 random bytes&gt;"
+/// Changing it makes waiting mails unreadable (they are then marked failed), so it is set once per server.
+/// </summary>
+public sealed class CryptoOptions
+{
+    public const string Section = "Crypto";
+    public string DataKey { get; set; } = string.Empty;
+
+    public bool IsValid
+    {
+        get
+        {
+            Span<byte> key = stackalloc byte[32];
+            return Convert.TryFromBase64String(DataKey, key, out var length) && length == 32;
+        }
+    }
 }
 
 public sealed class EmailOptions

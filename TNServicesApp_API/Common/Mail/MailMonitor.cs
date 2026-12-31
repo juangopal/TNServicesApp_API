@@ -7,7 +7,7 @@ namespace TNServicesApp_API.Common.Mail;
 public sealed record LastMail(string Template, string? MessageId, DateTime At, string Result, string? Reason = null);
 
 /// <param name="State">"checking", "connected", "problem" or "off".</param>
-/// <param name="TestInbox">Development only: the inbox that receives every mail.</param>
+/// <param name="TestInbox">Development only: the inbox that gets a copy of every mail ([17-12-2026] a copy; the person gets it too).</param>
 public sealed record MailStatus(string State, string? Problem, string Sender, string? TestInbox, LastMail? Last);
 
 /// <summary>
@@ -26,6 +26,7 @@ public sealed class MailMonitor(IServiceScopeFactory scopes, IOptions<BrevoOptio
     private LastMail? _last;
     private DateTime _checkedAt;
     private int _checking;   // 1 = a check is planned or running
+    private Task _check = Task.CompletedTask;   // [19-12-2026] that check, so a code request can wait for it
 
     /// <summary>Answers at once with what is known; refreshes in the background when that is old.</summary>
     public MailStatus Current()
@@ -52,7 +53,7 @@ public sealed class MailMonitor(IServiceScopeFactory scopes, IOptions<BrevoOptio
     public void CheckAfter(TimeSpan delay)
     {
         if (!_o.IsConfigured || Interlocked.Exchange(ref _checking, 1) == 1) return;
-        _ = Task.Run(async () =>
+        _check = Task.Run(async () =>   // [19-12-2026] kept (was discarded): CanSendAsync waits for it
         {
             try
             {
@@ -65,6 +66,27 @@ public sealed class MailMonitor(IServiceScopeFactory scopes, IOptions<BrevoOptio
             // not arrived yet, or a newer mail was sent during this check → look again
             if (_last is { Result: "sending" } last && DateTime.UtcNow - last.At < DeliveryWait) CheckAfter(DeliveryDelay);
         });
+    }
+
+    /// <summary>
+    /// [19-12-2026] Can a mail go out now? Not while Brevo isn't set up, or refused us / couldn't be reached at the last
+    /// check. A problem older than 30 s is checked again first (waiting at most 3 s), so a fixed problem never blocks.
+    /// Asked before a sign-in code is made: a code whose mail can't go out only locks the person out (owner, 18-12-2026).
+    /// </summary>
+    public async Task<bool> CanSendAsync()
+    {
+        if (!_o.IsConfigured) return false;
+        if (_connection.State != "problem")
+        {
+            Current();   // fine, or not known yet: go on (and look again when the last check is old)
+            return true;
+        }
+        if (DateTime.UtcNow - _checkedAt > FreshFor)
+        {
+            CheckAfter(TimeSpan.Zero);
+            await Task.WhenAny(_check, Task.Delay(TimeSpan.FromSeconds(3)));
+        }
+        return _connection.State != "problem";
     }
 
     private async Task CheckAsync()
@@ -94,7 +116,7 @@ public sealed class MailMonitor(IServiceScopeFactory scopes, IOptions<BrevoOptio
 
         if (check.HttpStatus == 200)
             logger.LogInformation("Mail CONNECTED: Brevo accepts our key and internet address. From {Sender}, to {To}",
-                _o.SenderEmail, _o.TestRecipient is null ? "the real person" : _o.TestRecipient + " (TEST MODE: every mail)");
+                _o.SenderEmail, _o.TestRecipient is null ? "the real person" : "the real person + a copy to " + _o.TestRecipient + " (TEST MODE: every mail)");   // [17-12-2026] copy, not instead
         else
             logger.LogWarning("Mail NOT CONNECTED: {Problem} (HTTP {Status}: {Reason})", now.Problem, check.HttpStatus, check.Reason);
     }

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http.Features;
 using TNServicesApp_API.Common.Data;
@@ -22,7 +21,7 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
         var code = exception switch
         {
             OperationCanceledException when context.RequestAborted.IsCancellationRequested => null, // client went away
-            AntiforgeryValidationException => ErrorCodes.CsrfInvalid,
+            // [20-12-2026] AntiforgeryValidationException removed: no antiforgery check any more (tab key header, TabKey.cs)
             BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => ErrorCodes.PayloadTooLarge,
             BadHttpRequestException => ErrorCodes.InvalidInput,
             DataAccessException => ErrorCodes.DbError,

@@ -33,7 +33,10 @@ public sealed class BrevoEmailSender(HttpClient http, IOptions<BrevoOptions> opt
     {
         var mail = item.Message;
         var support = new Contact(_o.SenderEmail, _o.SenderName);
-        var to = _o.TestRecipient ?? mail.ToEmail;   // [16-12-2026] Development: everything goes to the test inbox
+        // [17-12-2026] owner's request: the mail goes to the person AND, in Development, a hidden copy (Bcc) to the test inbox,
+        // so the owner sees every account's mail. Was: the test inbox INSTEAD of the person ([16-12-2026]).
+        var to = mail.ToEmail;
+        Contact[]? copy = _o.TestRecipient is { } test && !test.Equals(to, StringComparison.OrdinalIgnoreCase) ? [new Contact(test, null)] : null;
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "smtp/email")
         {
@@ -41,9 +44,12 @@ public sealed class BrevoEmailSender(HttpClient http, IOptions<BrevoOptions> opt
                 Sender: support,
                 ReplyTo: support,   // [16-12-2026] Brevo replaces a gmail.com sender address with its own; replies must still reach us
                 To: [new Contact(to, mail.ToName)],
+                Bcc: copy,   // [17-12-2026]
                 mail.Subject, mail.HtmlBody, mail.TextBody,
                 Tags: [mail.TemplateKey],
-                Headers: new() { ["idempotencyKey"] = item.Id.ToString() }))
+                Headers: new() { ["idempotencyKey"] = item.Id.ToString() },
+                // [25-12-2026] change 034: the final invitation's PDF
+                Attachment: mail.Attachment is { } file ? [new BrevoAttachment(Convert.ToBase64String(file.Content), file.Name)] : null))
         };
         request.Headers.Add("api-key", _o.ApiKey);
 
@@ -53,7 +59,7 @@ public sealed class BrevoEmailSender(HttpClient http, IOptions<BrevoOptions> opt
             var reply = Parse(await response.Content.ReadAsStringAsync(ct));
             return response.IsSuccessStatusCode
                 ? new(SendOutcome.Sent, reply.MessageId)
-                : Refused((int)response.StatusCode, reply.Code, reply.Message?.Replace(to, "<recipient>", StringComparison.OrdinalIgnoreCase));   // no personal address in logs
+                : Refused((int)response.StatusCode, reply.Code, HideAddresses(reply.Message, to, _o.TestRecipient));   // no personal address in logs
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
@@ -114,8 +120,21 @@ public sealed class BrevoEmailSender(HttpClient http, IOptions<BrevoOptions> opt
     private sealed record Contact(string Email, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name);
 
     private sealed record BrevoRequest(
-        Contact Sender, Contact ReplyTo, Contact[] To, string Subject, string HtmlContent, string TextContent,
-        string[] Tags, Dictionary<string, string> Headers);
+        Contact Sender, Contact ReplyTo, Contact[] To,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Contact[]? Bcc,   // [17-12-2026] the test-inbox copy
+        string Subject, string HtmlContent, string TextContent,
+        string[] Tags, Dictionary<string, string> Headers,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BrevoAttachment[]? Attachment = null);   // [25-12-2026] change 034
+
+    /// <summary>[25-12-2026] Change 034: Brevo's attachment: the file as base64 + its name (the type comes from the name).</summary>
+    private sealed record BrevoAttachment(string Content, string Name);
+
+    /// <summary>[17-12-2026] Brevo may name an address in its answer; both possible addresses are hidden before logging.</summary>
+    private static string? HideAddresses(string? text, string to, string? copy)
+    {
+        text = text?.Replace(to, "<recipient>", StringComparison.OrdinalIgnoreCase);
+        return copy is null ? text : text?.Replace(copy, "<test inbox>", StringComparison.OrdinalIgnoreCase);
+    }
 
     private sealed record BrevoReply(string? MessageId = null, string? Code = null, string? Message = null, MailEvent[]? Events = null);
 

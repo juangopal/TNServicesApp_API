@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -10,22 +9,74 @@ namespace TNServicesApp_API.Common.Auth;
 /// <summary>
 /// The SINGLE login for every domain. The chosen domain travels in the body, picks
 /// that domain's database, and is sealed into the token; domain controllers enforce it.
+/// [20-12-2026] No CSRF cookie and no [IgnoreAntiforgeryToken] any more: a signed-in change needs the tab key header
+/// (TabKey.cs); the public steps below carry only their own SameSite=Strict cookies and are rate limited.
 /// </summary>
 [Route("api/auth")]
-public sealed class AuthController(IAuthService auth, IAntiforgery antiforgery) : ApiControllerBase
+public sealed class AuthController(IAuthService auth) : ApiControllerBase
 {
-    /// <summary>Sign in to a domain. Ends any other active session of the same staff member.</summary>
+    /// <summary>
+    /// Sign in to a domain. Ends any other active session of the same person. [17-12-2026] Answers a SignInStep: "done"
+    /// (signed in), "code" (a top role: enter the mailed code) or "password" (first sign-in: set an own password).
+    /// </summary>
     [HttpPost("login")]
     [AllowAnonymous]
-    [IgnoreAntiforgeryToken]          // no session exists yet; SameSite=Strict + rate limit protect it
     [EnableRateLimiting(RateLimitPolicies.Login)]
-    public async Task<IActionResult> Login([FromBody] LoginRequest request, CancellationToken ct)
-    {
-        var outcome = await auth.LoginAsync(request, HttpContext, ct);
-        if (!outcome.Succeeded) return Failure(outcome.Code);
+    public async Task<IActionResult> Login([FromBody] LoginRequest request, CancellationToken ct) =>
+        Answer(await auth.LoginAsync(request, HttpContext, ct));
 
-        CompleteSignIn(outcome);
-        return Success(outcome.Session!, "Signed in successfully.");
+    /// <summary>[17-12-2026] The 6-digit code from the mail. The step itself travels in the HttpOnly step cookie.</summary>
+    [HttpPost("code")]
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Login)]
+    public async Task<IActionResult> Code([FromBody] CodeRequest request, CancellationToken ct) =>
+        Answer(await auth.VerifyCodeAsync(request, HttpContext, ct));
+
+    /// <summary>[17-12-2026] A new code for the same step; the earlier code stops working.</summary>
+    [HttpPost("code/resend")]
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Login)]
+    public async Task<IActionResult> ResendCode(CancellationToken ct) =>
+        Answer(await auth.ResendCodeAsync(HttpContext, ct));
+
+    /// <summary>[17-12-2026] The own password: first sign-in (then signed in) or forgot password (then "signin").</summary>
+    [HttpPost("password")]
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Login)]
+    public async Task<IActionResult> Password([FromBody] NewPasswordRequest request, CancellationToken ct) =>
+        Answer(await auth.SetPasswordAsync(request, HttpContext, ct));
+
+    /// <summary>
+    /// [20-12-2026] Profile: change my own password (the current one is needed). This tab stays signed in; the person's
+    /// other sign-ins end at once. Signed in only, with the CSRF token (no IgnoreAntiforgeryToken here).
+    /// </summary>
+    [HttpPost("password/change")]
+    [Authorize]
+    [EnableRateLimiting(RateLimitPolicies.Login)]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken ct)
+    {
+        var outcome = await auth.ChangePasswordAsync(request, User, HttpContext, ct);
+        return outcome.Succeeded ? Success("Your password was changed. Any other device where you were signed in is signed out.")
+                                 : Failure(outcome.Code, outcome.Message);
+    }
+
+    /// <summary>[17-12-2026] Forgot password: mails a code. The same answer whether the e-mail has an account or not.</summary>
+    [HttpPost("forgot")]
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Login)]
+    public async Task<IActionResult> Forgot([FromBody] ForgotRequest request, CancellationToken ct) =>
+        Answer(await auth.ForgotAsync(request, HttpContext, ct));
+
+    /// <summary>
+    /// [17-12-2026] "Back to sign in": ends this browser's unfinished step (code or new password), so nobody else at the
+    /// same computer can carry it on. It only removes the step cookie; nothing else is touched.
+    /// </summary>
+    [HttpPost("cancel")]
+    [AllowAnonymous]
+    public IActionResult Cancel()
+    {
+        AuthCookies.ClearStep(HttpContext, TabKey.From(Request));   // [20-12-2026] this tab's step only (another tab may be signing in)
+        return Success("Back to sign in.");
     }
 
     /// <summary>Current session (used on page reload). Does NOT extend the session.</summary>
@@ -35,9 +86,7 @@ public sealed class AuthController(IAuthService auth, IAntiforgery antiforgery) 
     {
         var info = auth.GetSession(User);
         if (info is null) return Failure(ErrorCodes.SessionInvalid);
-
-        AuthCookies.IssueAntiforgery(HttpContext, antiforgery);
-        return Success(info);
+        return Success(info);   // [20-12-2026] no CSRF token to hand out any more
     }
 
     /// <summary>"Stay signed in": rotates the session and token.</summary>
@@ -49,12 +98,13 @@ public sealed class AuthController(IAuthService auth, IAntiforgery antiforgery) 
         var outcome = await auth.RefreshAsync(User, HttpContext, ct);
         if (!outcome.Succeeded)
         {
-            if (outcome.Code != ErrorCodes.DbError) AuthCookies.ClearAll(Response);   // DB hiccup: keep the session, let the user retry
+            // DB hiccup: keep the session, let the user retry. [20-12-2026] only this tab's cookie goes
+            if (outcome.Code != ErrorCodes.DbError) AuthCookies.ClearAuth(HttpContext);
             return Failure(outcome.Code);
         }
 
         CompleteSignIn(outcome);
-        return Success(outcome.Session!, "Session extended.");
+        return Success(outcome.Step!.Session!, "Session extended.");   // [17-12-2026] the session is inside the step now
     }
 
     /// <summary>
@@ -63,18 +113,31 @@ public sealed class AuthController(IAuthService auth, IAntiforgery antiforgery) 
     /// </summary>
     [HttpPost("logout")]
     [AllowAnonymous]
-    [IgnoreAntiforgeryToken]          // must work even if the CSRF cookie is gone; it only ends the caller's own session
     public async Task<IActionResult> Logout()
     {
-        if (!await auth.LogoutAsync(HttpContext)) return Failure(ErrorCodes.ServiceUnavailable);
-        AuthCookies.ClearAll(Response);
+        var result = await auth.LogoutAsync(HttpContext);
+        if (result == LogoutResult.Unavailable) return Failure(ErrorCodes.ServiceUnavailable);
+        // [20-12-2026] only this tab's own cookie goes: the browser's other accounts stay signed in
+        if (result == LogoutResult.Done) { AuthCookies.ClearAuth(HttpContext); AuthCookies.ClearLegacy(HttpContext); }
         return Success("Signed out successfully.");
     }
 
+    /// <summary>[17-12-2026] One answer for every sign-in step; the cookies are set only when the person is signed in.</summary>
+    private IActionResult Answer(AuthOutcome outcome)
+    {
+        if (!outcome.Succeeded) return Failure(outcome.Code, outcome.Message);
+        // [20-12-2026] every step answer carries this sign-in's tab key (made when it started): the tab sends it with the next step
+        var step = outcome.Step! with { TabKey = TabKey.Of(HttpContext) };
+        if (outcome.Token is null) return Success(step);
+
+        CompleteSignIn(outcome);
+        return Success(step, "Signed in successfully.");
+    }
+
+    // [20-12-2026] the cookie is named after this sign-in's tab key (one per account); no CSRF cookie any more
     private void CompleteSignIn(AuthOutcome outcome)
     {
-        AuthCookies.SetAuth(Response, outcome.Token!.Token, outcome.Token.ExpiresAtUtc);
-        HttpContext.User = outcome.Token.Principal;     // bind the CSRF token to the new identity
-        AuthCookies.IssueAntiforgery(HttpContext, antiforgery);
+        AuthCookies.SetAuth(Response, TabKey.Of(HttpContext)!, outcome.Token!.Token, outcome.Token.ExpiresAtUtc);
+        AuthCookies.ClearLegacy(HttpContext);
     }
 }

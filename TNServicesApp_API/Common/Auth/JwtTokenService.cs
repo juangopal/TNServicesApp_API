@@ -14,7 +14,7 @@ public sealed record TokenSubject(string UserId, string Email, string Name, stri
 
 public interface IJwtTokenService
 {
-    IssuedToken Issue(TokenSubject subject, Guid sessionId);
+    IssuedToken Issue(TokenSubject subject, Guid sessionId, string tabKeyHash);   // [20-12-2026] + tabKeyHash (TabKey)
     TokenValidationParameters ValidationParameters { get; }
     /// <summary>Validates signature/issuer/audience but NOT lifetime (used by logout).</summary>
     Task<ClaimsPrincipal?> ReadIgnoringLifetimeAsync(string token);
@@ -54,7 +54,7 @@ public sealed class JwtTokenService : IJwtTokenService
         };
     }
 
-    public IssuedToken Issue(TokenSubject s, Guid sessionId)
+    public IssuedToken Issue(TokenSubject s, Guid sessionId, string tabKeyHash)
     {
         var now = DateTime.UtcNow;
         // Whole seconds: identical value in JWT, cookie, DB (DATETIME2(0)) and UI
@@ -68,6 +68,7 @@ public sealed class JwtTokenService : IJwtTokenService
             new(AppClaims.Role, s.Role, ClaimValueTypes.String, _options.Issuer),
             new(AppClaims.Domain, s.Domain, ClaimValueTypes.String, _options.Issuer),
             new(AppClaims.SessionId, sessionId.ToString(), ClaimValueTypes.String, _options.Issuer),
+            new(TabKey.Claim, tabKeyHash, ClaimValueTypes.String, _options.Issuer),   // [20-12-2026] the tab that signed in (TabKey)
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N"), ClaimValueTypes.String, _options.Issuer)
         };
 

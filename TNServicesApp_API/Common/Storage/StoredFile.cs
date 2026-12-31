@@ -16,7 +16,7 @@ public sealed partial record StoredFile(string Id, string Name, long Size, DateT
     [GeneratedRegex("^[0-9a-f]{32}\\.[A-Za-z0-9_-]{2,160}\\z")]
     private static partial Regex IdFormat();
 
-    public bool IsPicture => FileRules.ContentTypeOf(Name).StartsWith("image/", StringComparison.Ordinal);
+    // [27-12-2026] - IsPicture: only "My files" asked it (show or save)
 
     public static StoredFile New(string name, long size) =>
         FromId($"{Guid.CreateVersion7():N}.{Base64Url.EncodeToString(Encoding.UTF8.GetBytes(name))}", size)!;
