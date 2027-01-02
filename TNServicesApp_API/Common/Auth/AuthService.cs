@@ -42,7 +42,7 @@ public interface IAuthService
 
 /// <summary>
 /// The single sign-in for every domain. The chosen domain decides WHICH database is used (each has its own dbo.Users
-/// and dbo.UserSessions). [17-12-2026] Rewritten for dbo.TNS_008_SP_Auth (the old TNS_006 / TNS_007 were removed):
+/// and dbo.UserSessions). [17-12-2026] Rewritten for dbo.TNS_SP_Auth (the old TNS_006 / TNS_007 were removed):
 /// - password right -> Coordinator / Staff: signed in (first time: an own password first);
 ///   Developer / Super Admin / Admin: a 6-digit code is mailed and the sign-in finishes only with it (then, the first
 ///   time, an own password)
@@ -73,7 +73,7 @@ public sealed class AuthService(
     private static readonly Lazy<string> DummyHash = new(() => new PasswordHasher<object>().HashPassword(new object(), Guid.NewGuid().ToString()));
 
     // [17-12-2026] roles 1-3 (Developer, Super Admin, Admin) get a mail code at every sign-in. [25-12-2026] change 032: + the Gate
-    // Officer (6: sees Selected students' and their families' photos); TNS_008 asks the same (only roles 4 and 5 may skip it)
+    // Officer (6: sees Selected students' and their families' photos); TNS_SP_Auth asks the same (only roles 4 and 5 may skip it)
     private static bool NeedsCode(byte roleId) => roleId is <= 3 or 6;
     private const int DefaultCodeMinutes = 10, DefaultCodeTries = 5;   // dbo.Settings CodeMinutes / CodeMaxWrongTries defaults
     private static readonly TimeSpan StepLifetime = TimeSpan.FromMinutes(30);   // = how old a sign-in step session-start accepts
@@ -181,7 +181,7 @@ public sealed class AuthService(
             step = step with { U = 0 };
         }
 
-        // No usable code: answered exactly like dbo.TNS_008 'code-check' answers a wrong code (time over first, then locked)
+        // No usable code: answered exactly like dbo.TNS_SP_Auth 'code-check' answers a wrong code (time over first, then locked)
         if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= step.E)
         {
             SaveStep(http, step);
@@ -368,7 +368,8 @@ public sealed class AuthService(
 
         var newSid = Guid.NewGuid();
         // [20-12-2026] the same tab key as before (already checked for this request): duplicated tabs keep working
-        var issued = jwt.Issue(Subject(a, domain!), newSid, user.FindFirstValue(TabKey.Claim)!);
+        // [02-01-2027] change 068: + today's sign-in length (Settings), read with the account just above
+        var issued = jwt.Issue(Subject(a, domain!), newSid, user.FindFirstValue(TabKey.Claim)!, a.SessionMinutes);
         var refreshed = await store.RefreshSessionAsync(domain!, new SessionRefresh(oldSid.Value, TokenHasher.Sha256Hex(currentToken),
             newSid, TokenHasher.Sha256Hex(issued.Token), issued.ExpiresAtUtc, ClientInfo.GetIp(http)), ct);
         if (!refreshed.IsSuccess)
@@ -495,7 +496,7 @@ public sealed class AuthService(
         if (IsFull(browser, domain, a.UserId)) return new(ErrorCodes.TooManySignIns);
 
         var sessionId = Guid.NewGuid();
-        var issued = jwt.Issue(Subject(a, domain), sessionId, TokenHasher.Sha256Hex(key));
+        var issued = jwt.Issue(Subject(a, domain), sessionId, TokenHasher.Sha256Hex(key), a.SessionMinutes);   // [02-01-2027] change 068: + the sign-in length
         var device = ClientInfo.DescribeDevice(http);
         var ip = ClientInfo.GetIp(http);
 

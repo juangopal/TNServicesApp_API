@@ -7,7 +7,7 @@ using TNServicesApp_API.Common.Http;
 namespace TNServicesApp_API.Common.Realtime;
 
 /// <summary>
-/// [18-12-2026] New. Who is online, kept as periods in each domain database (dbo.UserConnections, procedure TNS_014),
+/// [18-12-2026] New. Who is online, kept as periods in each domain database (dbo.UserConnections, procedure TNS_SP_Connections),
 /// and the live PUSH of every change to the people allowed to see that person (User management page). Nobody asks again and
 /// again: the WebSocket already tells this server the moment a tab connects or goes away.
 /// - A person's FIRST socket opens a period. More tabs, a page reload or a token refresh open nothing new.
@@ -26,7 +26,8 @@ public sealed class PresenceTracker(
     IHubContext<NotificationHub, INotificationClient> hub,
     ILogger<PresenceTracker> logger) : BackgroundService
 {
-    public const string Procedure = "dbo.TNS_014_SP_Connections";
+    // [02-01-2027] change 060: procedure names without numbers (was TNS_014_SP_Connections)
+    public const string Procedure = "dbo.TNS_SP_Connections";
     private static readonly TimeSpan Grace = TimeSpan.FromSeconds(30);   // a reload / token refresh reconnects within it
     private static readonly TimeSpan Retry = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan India = TimeSpan.FromMinutes(330);  // UTC + 5:30 all year

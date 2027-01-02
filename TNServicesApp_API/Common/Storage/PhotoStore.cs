@@ -30,7 +30,9 @@ public sealed record SecretFile(string StorageKey, string FileName, string Conte
 ///   PDFs:   checked by the caller first (PdfRules); opened as a stream each time (up to 2 MB: not kept in memory).
 /// The caller decides who may see or change whom (the domain's procedures); places come from the database, never the browser.
 /// </summary>
-public sealed class PhotoStore(IFileStorage storage, IMemoryCache counts, DataCrypto crypto, ILogger<PhotoStore> logger) : IDisposable   // [24-12-2026] + crypto
+/// [01-01-2027] Group 1 point 3: every file is checked by Microsoft Defender (FileScanner) after its own rules and before it
+/// counts or goes to Zoho: an unsafe file, or one that can't be checked, is never stored.
+public sealed class PhotoStore(IFileStorage storage, IMemoryCache counts, DataCrypto crypto, FileScanner scanner, ILogger<PhotoStore> logger) : IDisposable   // [24-12-2026] + crypto; [01-01-2027] + scanner
 {
     /// <summary>
     /// [24-12-2026] change 031 (owner: "these folders must be there as standard sections"): every domain keeps its files in
@@ -52,6 +54,8 @@ public sealed class PhotoStore(IFileStorage storage, IMemoryCache counts, DataCr
     {
         var big = PhotoRules.Clean(photo, PhotoRules.Size, PhotoRules.MaxBytes);
         var thumb = PhotoRules.Clean(small, PhotoRules.SmallSize, PhotoRules.MaxSmallBytes);
+        scanner.Check(big, FileName, folder, actor);   // [01-01-2027] point 3: both copies, before they count or leave
+        scanner.Check(thumb, FileName, folder, actor);
         Count(folder, actor, perDay);   // after the checks: a refused file doesn't count
         var saved = await storage.SaveAsync(folder, FileName, PhotoRules.ContentType, big, ct);
         Keep(folder + saved.Id, big);   // whoever opens it next gets it without a download
@@ -61,6 +65,7 @@ public sealed class PhotoStore(IFileStorage storage, IMemoryCache counts, DataCr
     /// <summary>[20-12-2026] A PDF the caller has checked (PdfRules.Check), with the folder's daily count.</summary>
     public async Task<PdfFile> SavePdfAsync(string folder, int perDay, int actor, string fileName, byte[] pdf, CancellationToken ct)
     {
+        scanner.Check(pdf, fileName, folder, actor);   // [01-01-2027] point 3
         Count(folder, actor, perDay);
         var saved = await storage.SaveAsync(folder, fileName, PdfRules.ContentType, pdf, ct);
         return new(folder + saved.Id, fileName, PdfRules.ContentType, pdf.Length);
@@ -70,10 +75,14 @@ public sealed class PhotoStore(IFileStorage storage, IMemoryCache counts, DataCr
     /// [24-12-2026] New (change 031). A role member's document (ProofRules.Check), ENCRYPTED before it leaves this server, in
     /// {domain}/role-members/aadhaar/ with the person's daily count. Zoho only ever holds the encrypted bytes.
     /// </summary>
-    public async Task<SecretFile> SaveSecretAsync(string domain, int actor, string fileName, string contentType, byte[] plain, CancellationToken ct)
+    public Task<SecretFile> SaveSecretAsync(string domain, int actor, string fileName, string contentType, byte[] plain, CancellationToken ct) =>
+        SaveSecretAsync(MembersFolder(domain, "aadhaar"), PerPersonPerDay, actor, fileName, contentType, plain, ct);
+
+    /// <summary>[01-01-2027] Change 056: the same in another folder with that folder's daily count (a student's Aadhaar proof).</summary>
+    public async Task<SecretFile> SaveSecretAsync(string folder, int perDay, int actor, string fileName, string contentType, byte[] plain, CancellationToken ct)
     {
-        var folder = MembersFolder(domain, "aadhaar");
-        Count(folder, actor, PerPersonPerDay);
+        scanner.Check(plain, fileName, folder, actor);   // [01-01-2027] point 3: the plain file, before it is encrypted
+        Count(folder, actor, perDay);
         var sealedBytes = crypto.Encrypt(plain);
         var saved = await storage.SaveAsync(folder, fileName, "application/octet-stream", sealedBytes, ct);
         return new(folder + saved.Id, fileName, contentType, sealedBytes.Length);

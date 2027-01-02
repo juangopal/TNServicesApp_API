@@ -3,7 +3,7 @@ using TNServicesApp_API.Common.Mail;
 
 namespace TNServicesApp_API.Common.Auth;
 
-/// <summary>[17-12-2026] One account as the sign-in steps need it (TNS_008 'find' / 'find-by-id' / 'session-refresh').</summary>
+/// <summary>[17-12-2026] One account as the sign-in steps need it (TNS_SP_Auth 'find' / 'find-by-id' / 'session-refresh').</summary>
 public sealed record Account(
     int UserId,
     byte RoleId,
@@ -14,7 +14,10 @@ public sealed record Account(
     bool MustChangePassword,
     DateTimeOffset? TempPasswordExpiresAt,
     bool IsActive,
-    string? InactiveReason);
+    string? InactiveReason,
+    // [02-01-2027] change 068 (owner: "configure the session expiry minutes through settings page(dev only)"): minutes a new token lasts,
+    // dbo.Settings SessionMinutes (Settings > Sign-in length); null (another domain, no row) = Jwt:ExpiryMinutes
+    int? SessionMinutes = null);
 
 /// <summary>[17-12-2026] The answer of the step procedures; each step fills only its own fields.</summary>
 public sealed record StepAnswer(
@@ -37,21 +40,22 @@ public static class CodePurpose
     public const string SignIn = "sign-in";
     public const string Reset = "reset";
     public const string Ceremony = "ceremony";   // [24-12-2026] change 027: a change of a ceremony's rules (Developer, Super Admin)
-    public const string FamilyEmail = "family-email";   // [25-12-2026] change 035: a family's e-mail, proven before it is saved (TNS_019)
-    public const string StaffEmail = "staff-email";     // [25-12-2026] change 038: a ceremony staff member's e-mail, the same way (TNS_020)
+    public const string FamilyEmail = "family-email";   // [25-12-2026] change 035: a family's e-mail, proven before it is saved (TNS_SP_Invitations)
+    public const string StaffEmail = "staff-email";     // [25-12-2026] change 038: a ceremony staff member's e-mail, the same way (TNS_SP_SchoolStaff)
     public const string Settings = "settings";          // [27-12-2026] change 051: one maintenance step of the Settings page (Developer)
 }
 
 /// <summary>
 /// [17-12-2026] New: replaces StaffAuthStore (it called dbo.TNS_006 / TNS_007, removed with change 011).
-/// Every sign-in step runs through dbo.TNS_008_SP_Auth in the chosen domain's own database. The flows and answer codes
+/// Every sign-in step runs through dbo.TNS_SP_Auth in the chosen domain's own database. The flows and answer codes
 /// are described in EDUCATION_DB_NOTES.txt section 6.1. Only fingerprints of tokens and codes reach the database, never
 /// the token or the code itself; mail bodies arrive encrypted (MailPacket).
 /// A database that can't be reached throws DataAccessException (the global handler answers "try again").
 /// </summary>
 public sealed class AuthStore(IDataAccess db)
 {
-    private const string Sp = "dbo.TNS_008_SP_Auth";
+    // [02-01-2027] change 060: procedure names without numbers (was TNS_008_SP_Auth)
+    private const string Sp = "dbo.TNS_SP_Auth";
 
     public Task<SqlResult<Account>> FindAsync(string domain, string email, CancellationToken ct) =>
         db.ExecuteAsync<Account>(domain, Sp, "find", new { email }, ct);
@@ -80,13 +84,13 @@ public sealed class AuthStore(IDataAccess db)
         db.ExecuteAsync<StepAnswer>(domain, Sp, "code-create", new { userId, purpose, challengeId, codeHash, mail, ipAddress }, ct);
 
     /// <summary>[24-12-2026] Change 027: a code for ONE change of a ceremony's rules; intent = "eventId:option:invitations"
-    /// (TNS_010 event-rules accepts the code only for exactly that change). Developer / Super Admin only (TNS_008 checks).</summary>
+    /// (TNS_SP_Lists event-rules accepts the code only for exactly that change). Developer / Super Admin only (TNS_SP_Auth checks).</summary>
     public Task<SqlResult<StepAnswer>> CreateCeremonyCodeAsync(string domain, int userId, Guid challengeId, string codeHash, MailPacket mail,
                                                                string intent, string? ipAddress, CancellationToken ct) =>
         db.ExecuteAsync<StepAnswer>(domain, Sp, "code-create", new { userId, purpose = CodePurpose.Ceremony, challengeId, codeHash, mail, intent, ipAddress }, ct);
 
     /// <summary>[27-12-2026] Change 051: a code for ONE maintenance step of the Settings page; intent = the step ("signins-clear":
-    /// TNS_010 signins-clear accepts the code only for it). The Developer only, never resent (TNS_008 checks).</summary>
+    /// TNS_SP_Lists signins-clear accepts the code only for it). The Developer only, never resent (TNS_SP_Auth checks).</summary>
     public Task<SqlResult<StepAnswer>> CreateSettingsCodeAsync(string domain, int userId, Guid challengeId, string codeHash, MailPacket mail,
                                                                string intent, string? ipAddress, CancellationToken ct) =>
         db.ExecuteAsync<StepAnswer>(domain, Sp, "code-create", new { userId, purpose = CodePurpose.Settings, challengeId, codeHash, mail, intent, ipAddress }, ct);

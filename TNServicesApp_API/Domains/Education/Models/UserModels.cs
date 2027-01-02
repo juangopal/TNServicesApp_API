@@ -6,7 +6,7 @@ namespace TNServicesApp_API.Domains.Education.Models;
 /// <summary>
 /// [22-12-2026] New (change 023). The details every staff account must have (owner: Aadhaar "as mandatory one", and the
 /// address with area, city, district, state and pincode "for future data analytics"); given by the manager (User management)
-/// or by the person (Profile). The state comes from the district. Checked again in TNS_009.
+/// or by the person (Profile). The state comes from the district. Checked again in TNS_SP_Users.
 /// </summary>
 public abstract class StaffDetailsRequest
 {
@@ -25,12 +25,12 @@ public abstract class StaffDetailsRequest
     [Required(ErrorMessage = "Enter the pincode."), RegularExpression("^[1-9][0-9]{5}$", ErrorMessage = "Enter a valid 6-digit pincode.")]
     public string Pincode { get; init; } = string.Empty;
     /// <summary>[24-12-2026] change 031: a photo or PDF of the Aadhaar card (ProofRules). Needed with a new account, a new number,
-    /// and once for an account without one; leave it out to keep the saved one. TNS_009 decides.</summary>
+    /// and once for an account without one; leave it out to keep the saved one. TNS_SP_Users decides.</summary>
     public IFormFile? AadhaarProof { get; init; }
 }
 
 /// <summary>
-/// [18-12-2026] New. Add or change a person (User management). The same rules are checked again in TNS_009, which also
+/// [18-12-2026] New. Add or change a person (User management). The same rules are checked again in TNS_SP_Users, which also
 /// decides whether the signed-in person may give this role and area.
 /// </summary>
 public sealed class UserSaveRequest : StaffDetailsRequest   // [22-12-2026] + Aadhaar and address
@@ -72,6 +72,13 @@ public sealed class PhotoRequest
 {
     public IFormFile? Photo { get; init; }
     public IFormFile? PhotoSmall { get; init; }
+}
+
+/// <summary>[02-01-2027] Change 058: my light / dark theme, kept with my account (dbo.UserPreferences), never in the browser.</summary>
+public sealed class MeThemeRequest
+{
+    [Required(ErrorMessage = "Please choose a theme."), RegularExpression("^(light|dark|system)$", ErrorMessage = "Please choose light, dark or the device's setting.")]
+    public string Theme { get; init; } = string.Empty;
 }
 
 /// <summary>[18-12-2026] New. Switch a person on or off; switching off needs a reason (shown to them at their next sign-in).</summary>

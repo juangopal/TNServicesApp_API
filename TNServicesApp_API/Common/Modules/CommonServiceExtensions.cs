@@ -43,7 +43,8 @@ public static class CommonServiceExtensions
         services.AddSingleton<DataCrypto>();
 
         services.AddMemoryCache(o => o.SizeLimit = 200_000);   // bounded: every entry declares Size = 1
-        services.AddSingleton<IDomainRegistry>(new DomainRegistry(config));   // validated now → bad config fails at start-up
+        var registry = new DomainRegistry(config);   // [02-01-2027] also names the health checks below
+        services.AddSingleton<IDomainRegistry>(registry);   // validated now → bad config fails at start-up
         services.AddSingleton<IDataAccess, SqlDataAccess>();  // stateless, thread-safe
         services.AddSingleton<IPasswordHasher<object>, PasswordHasher<object>>();
 
@@ -59,7 +60,7 @@ public static class CommonServiceExtensions
         // [16-12-2026] false: a wrong value is answered with a plain sentence, not with "could not be converted to System.DateOnly, LineNumber: 0"
         .AddJsonOptions(o => o.AllowInputFormatterExceptionMessages = false);
 
-        // Auth (people + sessions live in each domain's own DB). [17-12-2026] AuthStore (TNS_008) replaced StaffAuthStore (TNS_006/007)
+        // Auth (people + sessions live in each domain's own DB). [17-12-2026] AuthStore (TNS_SP_Auth) replaced StaffAuthStore (TNS_006/007)
         services.AddSingleton<AuthStore>();
         services.AddSingleton<LoginThrottle>();
         services.AddScoped<IAuthService, AuthService>();
@@ -71,7 +72,7 @@ public static class CommonServiceExtensions
             o.EnableDetailedErrors = env.IsDevelopment();
         });
         services.AddSingleton<LiveConnections>();   // [16-12-2026] who is connected right now
-        // [18-12-2026] online periods (TNS_014) + live push to the User management page; also closes left-open periods at start-up,
+        // [18-12-2026] online periods (TNS_SP_Connections) + live push to the User management page; also closes left-open periods at start-up,
         // cleans the history every night and closes open periods at stop
         services.AddSingleton<PresenceTracker>();
         services.AddHostedService(sp => sp.GetRequiredService<PresenceTracker>());
@@ -108,6 +109,8 @@ public static class CommonServiceExtensions
         services.AddSingleton<StorageUsage>();     // keeps us inside the free limits
         services.AddSingleton<StorageMonitor>();   // storage connection (app + log), checked at start-up
         services.AddHostedService(sp => sp.GetRequiredService<StorageMonitor>());
+        services.AddSingleton<FileScanner>();   // [01-01-2027] point 3: every upload checked by Microsoft Defender (app + log)
+        services.AddHostedService(sp => sp.GetRequiredService<FileScanner>());
 
         services.AddResponseCompression(o =>
         {
@@ -120,7 +123,13 @@ public static class CommonServiceExtensions
         services.Configure<GzipCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
 
         // [16-12-2026] 3 s limit: a frozen database must count as down quickly (the front end signs users out on it)
-        services.AddHealthChecks().AddCheck<DomainDatabasesHealthCheck>("domain-dbs", timeout: TimeSpan.FromSeconds(3));
+        // [02-01-2027] one check per switched-on domain, tagged with its code: /health/{domain} asks only that domain's database,
+        //              so one domain's database going down signs out only that domain's users
+        var checks = services.AddHealthChecks();
+        foreach (var code in registry.EnabledCodes)
+            checks.Add(new HealthCheckRegistration($"db-{code}",
+                sp => new DomainDatabaseHealthCheck(code, sp.GetRequiredService<IDomainRegistry>(), sp.GetRequiredService<IMemoryCache>()),
+                HealthStatus.Unhealthy, [code], TimeSpan.FromSeconds(3)));
 
         return services;
     }
@@ -133,37 +142,35 @@ public static class CommonServiceExtensions
 }
 
 /// <summary>
-/// Every enabled domain's database must be reachable. Healthy/Unhealthy only — no names, versions or errors exposed.
+/// One domain's database must be reachable. Healthy/Unhealthy only — no names, versions or errors exposed.
 /// [16-12-2026] /health is open to everybody, so all callers within one second share one check: it can't be used to flood the database.
+/// [02-01-2027] was one check over every domain's database (DomainDatabasesHealthCheck); now one per domain (/health/{domain}).
 /// </summary>
-public sealed class DomainDatabasesHealthCheck(IDomainRegistry domains, IMemoryCache cache) : IHealthCheck
+public sealed class DomainDatabaseHealthCheck(string code, IDomainRegistry domains, IMemoryCache cache) : IHealthCheck
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(3);
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default)
     {
-        var answer = cache.GetOrCreate("health", entry =>
+        var answer = cache.GetOrCreate("health:" + code, entry =>   // [02-01-2027] one answer a second per domain
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(1);
             entry.Size = 1;
-            return DatabasesAnswerAsync();   // not awaited: callers that come now wait for this same check
+            return DatabaseAnswerAsync();   // not awaited: callers that come now wait for this same check
         })!;
         return await answer.WaitAsync(ct) ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy();
     }
 
-    private async Task<bool> DatabasesAnswerAsync()
+    private async Task<bool> DatabaseAnswerAsync()
     {
         using var timer = new CancellationTokenSource(Limit);
         try
         {
-            await Task.WhenAll(domains.EnabledCodes.Select(async code =>
-            {
-                await using var c = new SqlConnection(domains.ConnectionString(code));
-                await c.OpenAsync(timer.Token);
-                // [16-12-2026] a pooled connection can open without reaching SQL Server → prove that it answers
-                await using var cmd = new SqlCommand("SELECT 1", c) { CommandTimeout = Limit.Seconds };
-                await cmd.ExecuteScalarAsync(timer.Token);
-            }));
+            await using var c = new SqlConnection(domains.ConnectionString(code));   // [02-01-2027] this domain only
+            await c.OpenAsync(timer.Token);
+            // [16-12-2026] a pooled connection can open without reaching SQL Server → prove that it answers
+            await using var cmd = new SqlCommand("SELECT 1", c) { CommandTimeout = Limit.Seconds };
+            await cmd.ExecuteScalarAsync(timer.Token);
             return true;
         }
         catch

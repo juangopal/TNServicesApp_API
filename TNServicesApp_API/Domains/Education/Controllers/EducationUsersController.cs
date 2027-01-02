@@ -23,6 +23,7 @@ namespace TNServicesApp_API.Domains.Education.Controllers;
 [Authorize]
 [DomainAccess(DomainCodes.Education)]
 [PermissionAccess(Roles.Developer, Roles.SuperAdmin, Roles.Admin, Roles.Coordinator)]
+[NavPage("users")]   // [01-01-2027] change 054: refused when the Developer switched this page off for the role
 public sealed class EducationUsersController(IEducationUsersRepository users, IRealtimeNotifier realtime, PhotoStore photos) : ApiControllerBase
 {
     private int Me => User.GetAccountId() ?? 0;   // [Authorize] makes sure it is there; 0 would be refused by every procedure

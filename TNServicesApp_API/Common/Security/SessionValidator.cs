@@ -18,7 +18,7 @@ public interface ISessionValidator
 
 /// <summary>
 /// Validates the session behind every authenticated request against the DOMAIN's own dbo.UserSessions
-/// ([17-12-2026] TNS_008 'session-active', one index read; was TNS_007 'is-session-active'). A positive answer is cached
+/// ([17-12-2026] TNS_SP_Auth 'session-active', one index read; was TNS_007 'is-session-active'). A positive answer is cached
 /// for a few seconds and revocations done by this API are pushed into the cache instantly, so the DB sees ~1 lookup per
 /// session per window instead of one per request (O(1) memory per session).
 /// Session ids are GUIDs, unique across all domains, so one cache serves every domain.
@@ -53,6 +53,7 @@ public sealed class SessionValidator(AuthStore store, IDomainRegistry domains, I
             ErrorCodes.SessionInvalid or ErrorCodes.SessionReplaced or ErrorCodes.SessionEnded
                 or ErrorCodes.SessionRevoked or ErrorCodes.SessionExpired
                 or ErrorCodes.SessionAccountChanged                                     // [18-12-2026] change 017
+                or ErrorCodes.SessionAccessChanged                                      // [01-01-2027] change 054: menus changed
                 or ErrorCodes.SessionPasswordChanged => new SessionCheck(false, code),  // [20-12-2026] change 019
             // [16-12-2026] a database outage is not a dead session: still refused (fail closed), but not cached
             _ => new SessionCheck(false, ErrorCodes.ServiceUnavailable)

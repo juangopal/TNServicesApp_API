@@ -20,7 +20,7 @@ namespace TNServicesApp_API.Domains.Education.Controllers;
 ///     on Save, the photo stored before the save and removed again when the database refuses it, the live update
 ///   - the invitation: the PDF's photos read at once, a new random pass code tried up to 3 times when it is taken
 ///   - the daily upload limit (Settings page), Me, the caller's address
-/// Each controller keeps its own routes and roles; the procedures (TNS_019, TNS_020) decide who may do what, and when.
+/// Each controller keeps its own routes and roles; the procedures (TNS_SP_Invitations, TNS_SP_SchoolStaff) decide who may do what, and when.
 /// </summary>
 public abstract class CeremonyControllerBase(IEducationRegistryRepository registry, PhotoStore photos, IRealtimeNotifier realtime,
                                              MailOutbox outbox, MailHeadings headings, AuthStore auth, MailMonitor mailMonitor, DataCrypto crypto)   // [27-12-2026] + headings
@@ -115,26 +115,15 @@ public abstract class CeremonyControllerBase(IEducationRegistryRepository regist
         _ = realtime.ChangedAsync(DomainCodes.Education, new ChangedMessage(kind, Number(data, "schoolId"), Number(data, "constituencyId"), Me,
                                                                             Number(data, "homeConstituencyId")));
 
-    /// <summary>[25-12-2026] Change 034: a new random pass code, tried up to 3 times when it is taken (PASS_CODE_TAKEN, dbo.PassCodes);
-    /// a send again or a mail that could not be sent keeps the stored one.</summary>
-    protected static async Task<SqlResult<JsonElement>> WithPassCodeAsync(string? stored, Func<string, Task<SqlResult<JsonElement>>> send)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            var result = await send(stored ?? InvitationPdf.NewPassCode());
-            if (result.Code != ErrorCodes.PassCodeTaken || stored is not null || attempt >= 3) return result;
-        }
-    }
+    // [01-01-2027] change 055: WithPassCodeAsync moved to InvitationSender with the sending itself (one place for Confirm, Send again
+    // and "send the updated invitation to everyone")
 
     /// <summary>[25-12-2026] Change 035: every photo the PDF shows, read at once; null when storage can't be read (one missing photo
     /// stops it: the gate checks faces).</summary>
-    protected async Task<Dictionary<string, byte[]>?> PhotosAsync(IEnumerable<string?> keys, CancellationToken ct)
-    {
-        try { return (await Task.WhenAll(keys.OfType<string>().Distinct().Select(async k => (k, bytes: await photos.OpenAsync(k, ct))))).ToDictionary(p => p.k, p => p.bytes); }
-        catch (StorageException) { return null; }
-    }
+    // [01-01-2027] change 055: read by InvitationSender.PhotosAsync (one copy; the sending uses it too)
+    protected Task<Dictionary<string, byte[]>?> PhotosAsync(IEnumerable<string?> keys, CancellationToken ct) => InvitationSender.PhotosAsync(photos, keys, ct);
 
-    /// <summary>[21-12-2026] The daily upload limit from the kept lists (TNS_010 'all' -> uploads): switched off = no limit.</summary>
+    /// <summary>[21-12-2026] The daily upload limit from the kept lists (TNS_SP_Lists 'all' -> uploads): switched off = no limit.</summary>
     protected async Task<int> FilesPerDayAsync(CancellationToken ct)
     {
         var lists = await registry.ListsAsync(ct);
@@ -149,7 +138,7 @@ public abstract class CeremonyControllerBase(IEducationRegistryRepository regist
     protected static int? Number(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : null;
 
-    /// <summary>[25-12-2026] Change 035: TNS_008 code-check with the address-bound fingerprint, then the code must be this person's
+    /// <summary>[25-12-2026] Change 035: TNS_SP_Auth code-check with the address-bound fingerprint, then the code must be this person's
     /// code for this purpose (family-email / staff-email). Failed = the answer to give; else the hash the save sends.</summary>
     private async Task<(IActionResult? Failed, string Hash)> ProveEmailCodeAsync(Guid challengeId, string code, string email, string purpose,
                                                                                 string invalidCode, CancellationToken ct)

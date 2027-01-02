@@ -18,6 +18,8 @@ public static class ErrorCodes
     public const string MethodNotAllowed = "METHOD_NOT_ALLOWED";
     public const string PayloadTooLarge = "PAYLOAD_TOO_LARGE";
     public const string RateLimited = "RATE_LIMITED";
+    public const string ExportTooLarge = "EXPORT_TOO_LARGE";   // [02-01-2027] the Download feature: more rows than one PDF takes (ExportLimits)
+    public const string DownloadOff = "DOWNLOAD_OFF";   // [02-01-2027] change 063: the Developer switched the page's Download off for the role
     // [20-12-2026] CSRF_INVALID removed: the tab key in the X-Tab-Key header is the CSRF proof now (TabKey.cs)
     public const string Duplicate = "DUPLICATE";
     public const string InvalidLookup = "INVALID_LOOKUP";
@@ -38,7 +40,7 @@ public static class ErrorCodes
     // [17-12-2026] AUTH_ACCOUNT_STATUS_UNKNOWN removed: the new sign-in procedure always says whether an account is on
     public const string DomainForbidden = "AUTH_DOMAIN_FORBIDDEN";
     public const string DomainUnavailable = "AUTH_DOMAIN_UNAVAILABLE";
-    // [17-12-2026] mail codes and own passwords (TNS_008)
+    // [17-12-2026] mail codes and own passwords (TNS_SP_Auth)
     public const string PasswordChangeRequired = "AUTH_PASSWORD_CHANGE_REQUIRED";
     public const string TempPasswordExpired = "AUTH_TEMP_PASSWORD_EXPIRED";   // API only: the mailed password is older than 7 days
     public const string PasswordSame = "AUTH_PASSWORD_SAME";                  // API only: the "new" password is the current one
@@ -55,6 +57,7 @@ public static class ErrorCodes
     public const string SessionReplaced = "SESSION_REPLACED";
     public const string SessionRevoked = "SESSION_REVOKED";
     public const string SessionAccountChanged = "SESSION_ACCOUNT_CHANGED";   // [18-12-2026] role / e-mail / area changed by a manager
+    public const string SessionAccessChanged = "SESSION_ACCESS_CHANGED";     // [01-01-2027] change 054: the Developer changed the role's menus
     public const string SessionEnded = "SESSION_ENDED";
     public const string SessionInvalid = "SESSION_INVALID";
     public const string SessionOtherTab = "SESSION_OTHER_TAB";   // [20-12-2026] the SAME person signed in again in another tab of this browser
@@ -69,6 +72,8 @@ public static class ErrorCodes
     public const string PhotoInvalid = "PHOTO_INVALID";                   // [20-12-2026] not a photo the app made (PhotoRules.cs)
     public const string PhotoRequired = "PHOTO_REQUIRED";                 // [20-12-2026] a new account needs the person's photo
     public const string PhotoLimit = "PHOTO_LIMIT";                       // [20-12-2026] 30 photos a day per person (free upload plan)
+    public const string FileUnsafe = "FILE_UNSAFE";                       // [01-01-2027] the file check (Microsoft Defender) found a threat (FileScanner.cs)
+    public const string FileCheckUnavailable = "FILE_CHECK_UNAVAILABLE";  // [01-01-2027] the file check is off or didn't answer: the file is refused
 
     // ── [20-12-2026] registration: constituencies, schools, students (change 021) ──
     public const string MarkSheetRequired = "MARKSHEET_REQUIRED";          // a new student needs the mark sheet (PDF)
@@ -83,7 +88,7 @@ public static class ErrorCodes
     public const string ConstituencyNumberTaken = "CONSTITUENCY_NUMBER_TAKEN";
     public const string RegistrationClosed = "REGISTRATION_CLOSED";
 
-    // ── [21-12-2026] subjects page and settings page (change 022, TNS_017 / TNS_010) ──
+    // ── [21-12-2026] subjects page and settings page (change 022, TNS_SP_Subjects / TNS_SP_Lists) ──
     public const string SubjectTaken = "SUBJECT_TAKEN";                    // code or name used by another subject of that standard
     public const string SubjectInUse = "SUBJECT_IN_USE";                   // students' marks use it: switch it off instead
     public const string SubjectFixed = "SUBJECT_FIXED";                    // a main subject: only its name changes
@@ -95,11 +100,11 @@ public static class ErrorCodes
     public const string EventCurrentNeeded = "EVENT_CURRENT_NEEDED";
     public const string EventInUse = "EVENT_IN_USE";
 
-    // ── [24-12-2026] the ranking option + ceremony invitations (change 027, TNS_010 event-rules / TNS_016) ──
+    // ── [24-12-2026] the ranking option + ceremony invitations (change 027, TNS_SP_Lists event-rules / TNS_SP_Students) ──
     public const string RankingLocked = "RANKING_LOCKED";     // the option can't change while invitations stay allowed
     public const string HomeNotAllowed = "HOME_NOT_ALLOWED";  // option 2: a Coordinator registers only their constituency's residents
 
-    // ── [24-12-2026] family members of Selected students (change 029, TNS_019 / TNS_010 event-rules) ──
+    // ── [24-12-2026] family members of Selected students (change 029, TNS_SP_Invitations / TNS_SP_Lists event-rules) ──
     public const string InvitationsClosed = "INVITATIONS_CLOSED";        // not the current ceremony, or invitations not allowed
     public const string NotSelected = "NOT_SELECTED";                    // the student isn't Selected (rank 1-3) now
     public const string FamilyLimit = "FAMILY_LIMIT";                    // the list already has the most allowed
@@ -107,7 +112,7 @@ public static class ErrorCodes
     public const string FamilyAadhaarTaken = "FAMILY_AADHAAR_TAKEN";     // this number is already in this student's list
     public const string FamilyAadhaarStudent = "FAMILY_AADHAAR_STUDENT"; // the student's own number
 
-    // ── [25-12-2026] the final invitation (change 034, TNS_019 confirm / TNS_010 event-rules / TNS_016 / TNS_015) ──
+    // ── [25-12-2026] the final invitation (change 034, TNS_SP_Invitations confirm / TNS_SP_Lists event-rules / TNS_SP_Students / TNS_SP_Schools) ──
     public const string ConfirmationsClosed = "CONFIRMATIONS_CLOSED";                  // the Confirm invitations rule is off
     public const string ConfirmationsNeedInvitations = "CONFIRMATIONS_NEED_INVITATIONS"; // the rule on while invitations are off
     public const string InvitationConfirmed = "INVITATION_CONFIRMED";                  // already confirmed: the family list is final
@@ -122,7 +127,7 @@ public static class ErrorCodes
     // [25-12-2026] change 036: send the invitation again
     public const string InvitationNotSent = "INVITATION_NOT_SENT";                     // again only once both mails of the last send went
     public const string ResendLimit = "RESEND_LIMIT";                                  // at most N times in 24 hours per student (N = Settings InvitationResendsPerDay, 25-12-2026 change 037)
-    // [25-12-2026] change 038: the ceremony staff of a Selected school (TNS_020 / TNS_010 event-rules)
+    // [25-12-2026] change 038: the ceremony staff of a Selected school (TNS_SP_SchoolStaff / TNS_SP_Lists event-rules)
     public const string SchoolNotSelected = "SCHOOL_NOT_SELECTED";                     // none of the school's students is Selected now
     public const string StaffConfirmed = "STAFF_CONFIRMED";                            // the school's staff invitation is confirmed: the list is final
     public const string StaffLimit = "STAFF_LIMIT";                                    // the list already has the most allowed (the Staff login counts)
@@ -135,31 +140,53 @@ public static class ErrorCodes
     public const string StaffNone = "STAFF_NONE";                                      // nobody in the list yet
     public const string NoStaffLogin = "NO_STAFF_LOGIN";                               // the school has no switched-on Staff login
     public const string StaffLoginIncomplete = "STAFF_LOGIN_INCOMPLETE";               // the Staff login has no photo or Aadhaar number yet
-    // [26-12-2026] change 041: the coordinator's check of a registration (TNS_016 review / TNS_010 event-rules)
+    // [26-12-2026] change 041: the coordinator's check of a registration (TNS_SP_Students review / TNS_SP_Lists event-rules)
     public const string StudentNotPending = "STUDENT_NOT_PENDING";                     // approved or rejected by someone else meanwhile
     public const string ReasonRequired = "REASON_REQUIRED";                            // a rejection needs its reason (5 to 300 letters)
     public const string StudentsPending = "STUDENTS_PENDING";                          // Confirm invitations while registrations wait for the check
-    // [26-12-2026] change 044: live attendance at the ceremony gate (TNS_021 check)
+    // [26-12-2026] change 044: live attendance at the ceremony gate (TNS_SP_Attendance check)
     public const string AttendanceChanged = "ATTENDANCE_CHANGED";                      // another gate officer saved the same group first
-    // [26-12-2026] change 045: the gate check-in rule (Settings > Ceremony rules; TNS_021 check)
+    // [26-12-2026] change 045: the gate check-in rule (Settings > Ceremony rules; TNS_SP_Attendance check)
     public const string AttendanceOff = "ATTENDANCE_OFF";                              // check-in is switched off: the page only looks
-    // [26-12-2026] change 046: one ceremony a year, started and closed by the Developer / Super Admin (TNS_010 event-status; every change)
+    // [26-12-2026] change 046: one ceremony a year, started and closed by the Developer / Super Admin (TNS_SP_Lists event-status; every change)
     public const string CeremonyNotLive = "CEREMONY_NOT_LIVE";                         // not started yet, or closed: the pages only look
     public const string AnotherCeremonyLive = "ANOTHER_CEREMONY_LIVE";                 // start / reopen while another one is live
     public const string CeremonyNotLatest = "CEREMONY_NOT_LATEST";                     // reopen: only the current (latest) ceremony
     public const string EventYearPast = "EVENT_YEAR_PAST";                             // start: never older than the current ceremony
-    // [27-12-2026] change 051: Settings > Sign-in history (Developer; TNS_010 signins-summary)
+    // [27-12-2026] change 051: Settings > Sign-in history (Developer; TNS_SP_Lists signins-summary)
     public const string SignInsNone = "SIGNINS_NONE";                                  // API name: no ended sign-in to delete (in use / today's stay)
-    // [27-12-2026] change 052: Settings > Accounts per role (Developer; TNS_010 role-limits-check / role-limits-save)
+    // [27-12-2026] change 052: Settings > Accounts per role (Developer; TNS_SP_Lists role-limits-check / role-limits-save)
     public const string RoleLimitBelow = "ROLE_LIMIT_BELOW";                           // a number below the accounts switched on now
+    // [01-01-2027] change 055: the ceremony's date, reporting time and venue (TNS_SP_Lists event-save / event-rules; TNS_SP_Invitations / TNS_SP_SchoolStaff)
+    public const string CeremonyDetailsNeeded = "CEREMONY_DETAILS_NEEDED";             // Confirm invitations (or while on) without all four
+    public const string CeremonyDatePast = "CEREMONY_DATE_PAST";                       // a new date before today (India)
+    public const string CeremonyDetailsLocked = "CEREMONY_DETAILS_LOCKED";             // the ceremony is closed
+    // [01-01-2027] change 057: a Selected student who can't come, and the next in rank invited (TNS_SP_Selection, TNS_SP_Lists)
+    public const string CantComeReason = "CANT_COME_REASON";                           // the API's words for TNS_SP_Selection's REASON_REQUIRED
+    public const string CantComeAlready = "CANT_COME_ALREADY";                         // already marked as can't come
+    public const string CantComeMissing = "CANT_COME_MISSING";                         // undo / invite next: the student isn't marked
+    public const string AlreadyCheckedIn = "ALREADY_CHECKED_IN";                       // the student or family came through the gate
+    public const string ReplacementDone = "REPLACEMENT_DONE";                          // the next in rank is already invited in their place
+    public const string NoNextRank = "NO_NEXT_RANK";                                   // nobody ranked below to invite
+    public const string SelectionChanged = "SELECTION_CHANGED";                        // Confirm invitations off while such changes exist
+    public const string InvitationUpToDate = "INVITATION_UP_TO_DATE";                  // nothing sent before the last change of the details
+    public const string InvitationsUpdating = "INVITATIONS_UPDATING";                  // "send the updated invitation to everyone" already runs
+    // [02-01-2027] change 059: deleting a closed ceremony's personal data (TNS_SP_CeremonyData; TNS_SP_Lists reopen)
+    public const string CeremonyNotClosed = "CEREMONY_NOT_CLOSED";                     // only a closed ceremony's data can be deleted
+    public const string CeremonyPurged = "CEREMONY_PURGED";                           // its data is deleted (or being deleted): no reopen, no second delete
+    public const string ApprovalLetterRequired = "APPROVAL_LETTER_REQUIRED";          // API name: no letter attached
+    public const string ApprovalLetterInvalid = "APPROVAL_LETTER_INVALID";            // API name: not a plain PDF of at most 2 MB (PdfRules)
+    public const string ApprovalLetterLocked = "APPROVAL_LETTER_LOCKED";              // API name: a PDF with a password
 
-    // ── [22-12-2026] Aadhaar number (change 023, TNS_009 / TNS_016) ──
+    // ── [22-12-2026] Aadhaar number (change 023, TNS_SP_Users / TNS_SP_Students) ──
     public const string AadhaarRequired = "AADHAAR_REQUIRED";              // new, or an older record that has none yet
     public const string UserAadhaarTaken = "USER_AADHAAR_TAKEN";           // another account has this number
     public const string StudentAadhaarTaken = "STUDENT_AADHAAR_TAKEN";     // already registered in this ceremony
     // [24-12-2026] change 031: a role member's Aadhaar proof (a photo or PDF of the card) comes with the number
     public const string AadhaarProofRequired = "AADHAAR_PROOF_REQUIRED";   // new account, none saved yet, or a new number
     public const string AadhaarProofInvalid = "AADHAAR_PROOF_INVALID";     // not a photo / plain PDF of at most 2 MB (ProofRules.cs)
+    public const string AadhaarProofMissing = "AADHAAR_PROOF_MISSING";     // [01-01-2027] change 056: a Pending student without a proof can't be approved
+    public const string AddressCheckNeeded = "ADDRESS_CHECK_NEEDED";       // [01-01-2027] change 056: the approver didn't confirm the address matches the proof
     public const string AadhaarProofLocked = "AADHAAR_PROOF_LOCKED";       // [24-12-2026] a PDF with a password (e-Aadhaar downloads have one)
 
     // ── server ──
@@ -177,6 +204,10 @@ public static class ErrorCodes
             [NotFound] = (404, "We couldn't find what you're looking for."),
             [MethodNotAllowed] = (405, "This action isn't possible here."),
             [PayloadTooLarge] = (413, "This is too large to send. Please use something smaller."),
+            // [02-01-2027] the Download feature (ExportPdf): one PDF takes up to 20,000 rows
+            [ExportTooLarge] = (413, "This list is too long for one file (more than 20,000 rows). Please narrow it with the search, a tab or a filter, then download again."),
+            // [02-01-2027] change 063 (Settings > Downloads per role; also TNS_SP_Exports log)
+            [DownloadOff] = (403, "Downloading is switched off for this page. Please ask the Developer if you need it."),
             [RateLimited] = (429, "That was a lot of tries in a short time. Please wait a minute and try again."),
             [Duplicate] = (409, "This record already exists."),
             [InvalidLookup] = (400, "One of your choices isn't available. Please choose again."),
@@ -213,6 +244,7 @@ public static class ErrorCodes
             [SessionRevoked] = (401, "You were signed out by the system. Please sign in again."),
             // [18-12-2026] said in plain words why: the new access starts only with a new sign-in
             [SessionAccountChanged] = (401, "Your role, e-mail or work place was changed by your manager. Please sign in again to continue with your new access."),
+            [SessionAccessChanged] = (401, "Your permissions were changed. Please sign in again to continue with your new access."),   // [01-01-2027] change 054 (owner: permissions, not "menu"; was "The pages you can open were changed...")
             [SessionEnded] = (401, "You have been signed out."),
             [SessionInvalid] = (401, "You're no longer signed in. Please sign in again."),
             [SessionOtherTab] = (401, "You signed in to this account again on another tab of this browser, so this tab was signed out. Please carry on in that tab."),   // [20-12-2026] owner: one sign-in per person (was: per browser)
@@ -222,6 +254,8 @@ public static class ErrorCodes
             [PhotoInvalid] = (400, "This photo can't be used. Please choose the photo again, or choose another one."),   // [20-12-2026]
             [PhotoRequired] = (400, "Please add a photo of the person."),   // [20-12-2026]
             [PhotoLimit] = (429, "You have uploaded many files today. Please try again tomorrow."),   // [20-12-2026] photos and (021) mark sheets
+            [FileUnsafe] = (422, "This file looks unsafe, so it was not saved. Please check your device and send another copy."),   // [01-01-2027] point 3
+            [FileCheckUnavailable] = (503, "We can't check files right now, so nothing was saved. Please try again in a few minutes."),   // [01-01-2027] point 3
             // [20-12-2026] registration (change 021)
             [MarkSheetRequired] = (400, "Please add the mark sheet as a PDF file."),
             [MarkSheetInvalid] = (400, "This mark sheet can't be used. Please choose a PDF file of up to 2 MB."),
@@ -300,6 +334,26 @@ public static class ErrorCodes
             [SignInsNone] = (409, "There is no sign-in history to delete right now. Only sign-ins still in use and today's are left, and those are always kept."),
             // [27-12-2026] change 052
             [RoleLimitBelow] = (409, "More accounts of a role are switched on than this number allows. Switch some off first, or choose a bigger number."),
+            // [01-01-2027] change 055
+            [CeremonyDetailsNeeded] = (409, "The invitations show the ceremony date, reporting time, venue name and venue address, so all four are needed while invitations are confirmed. Add them with Change on the current ceremony card."),
+            [CeremonyDatePast] = (400, "The ceremony date can't be in the past. Please choose today or a later day."),
+            [CeremonyDetailsLocked] = (409, "This ceremony is closed, so its date, reporting time and venue can't change any more."),
+            // [01-01-2027] change 057
+            [CantComeReason] = (400, "Please write why the student can't come (at least 5 letters)."),
+            [CantComeAlready] = (409, "This student is already marked as not coming."),
+            [CantComeMissing] = (409, "This student is not marked as not coming."),
+            [AlreadyCheckedIn] = (409, "This student or their family has already come through the ceremony gate, so the invitation can't be cancelled."),
+            [ReplacementDone] = (409, "The next in rank is already invited in this student's place, so this can't be changed any more."),
+            [NoNextRank] = (409, "There is nobody ranked below to invite in this constituency."),
+            [SelectionChanged] = (409, "Some students can't come or were invited in another student's place, so the rank list must stay final: Confirm invitations can't be switched off."),
+            [InvitationUpToDate] = (409, "Every invitation already has the latest ceremony details, so there is nothing to send again."),
+            [InvitationsUpdating] = (409, "The updated invitations are already being sent. You'll get a message here when they have all gone."),
+            // [02-01-2027] change 059
+            [CeremonyNotClosed] = (409, "Only a closed ceremony's personal data can be deleted. Close the ceremony first (Settings, Ceremonies)."),
+            [CeremonyPurged] = (409, "This ceremony's personal data has been deleted (or is being deleted), so it can't be reopened or deleted again. Its ranking stays in Previous ceremonies."),
+            [ApprovalLetterRequired] = (400, "Please attach the signed approval letter from the higher authority (a PDF)."),
+            [ApprovalLetterInvalid] = (400, "This approval letter can't be used. Please choose a PDF file of up to 2 MB."),
+            [ApprovalLetterLocked] = (400, "This PDF is locked with a password, so it can't be opened here. Please choose a copy of the approval letter without a password."),
             // [22-12-2026] change 023
             [AadhaarRequired] = (400, "Please enter the Aadhaar number: it is needed before the details can be saved."),
             [UserAadhaarTaken] = (409, "Another account already has this Aadhaar number. If it is the same person, switch that account on instead."),
@@ -307,6 +361,8 @@ public static class ErrorCodes
             // [24-12-2026] change 031
             [AadhaarProofRequired] = (400, "Please add a photo or PDF of the Aadhaar card: it is needed with the Aadhaar number."),
             [AadhaarProofInvalid] = (400, "This Aadhaar proof can't be used. Please choose a photo (JPG, PNG or WebP) or a PDF of up to 2 MB."),
+            [AadhaarProofMissing] = (409, "This student has no Aadhaar proof yet, so it can't be approved. Please reject it and ask the school's staff to add a photo or PDF of the card."),   // [01-01-2027] change 056
+            [AddressCheckNeeded] = (400, "Please compare the home address with the Aadhaar proof and tick that they match."),   // [01-01-2027] change 056
             [AadhaarProofLocked] = (400, "This PDF is locked with a password (as e-Aadhaar downloads are), so it can't be opened here. Please choose a photo of the card, or a copy without a password."),   // [24-12-2026]
             [StorageNotConfigured] = (503, "Files can't be used yet. Please contact the administrator."),
             [StorageUnavailable] = (503, "We can't reach the file storage right now. Please try again in a few minutes."),

@@ -4,20 +4,23 @@ using QuestPDF.Drawing;   // [25-12-2026] FontManager: the bundled fonts
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using TNServicesApp_API.Common.Mail;   // [01-01-2027] change 055: MailPlace (when and where, shared with the mails)
 
 namespace TNServicesApp_API.Domains.Education.Documents;
 
 // [25-12-2026] New file (change 034; owner: "sending mail with students details and family members details with clear details
 // properly. This pdf will be used for their entrance verification on the students side to follow and get in the ceremony
-// verification purpose"). What TNS_019 confirm-data / pdf-data answer, and the invitation PDF made from it.
+// verification purpose"). What TNS_SP_Invitations confirm-data / pdf-data answer, and the invitation PDF made from it.
 
-/// <summary>[25-12-2026] TNS_019 confirm-data / pdf-data: everything the PDF shows, who gets it, and the version it was made from.
+/// <summary>[25-12-2026] TNS_SP_Invitations confirm-data / pdf-data: everything the PDF shows, who gets it, and the version it was made from.
 /// [25-12-2026] change 035: + FamilyTo (confirm-data: the family member with the checked e-mail, who gets their own mail) and
 /// ConfirmedAt (pdf-data: when it was confirmed, so a downloaded copy matches the mailed one); Version only in confirm-data.</summary>
 public sealed record InvitationData(string? Version, string? PassCode, int ToUserId, InvitationEvent Event, InvitationTo To, string ActorName,
                                     InvitationStudent Student, InvitationMember[] Family, InvitationFamilyTo? FamilyTo = null,
                                     DateTimeOffset? ConfirmedAt = null);
-public sealed record InvitationEvent(string Title, int Year);
+// [01-01-2027] change 055: + when and where (none until set in Settings > Ceremonies)
+public sealed record InvitationEvent(string Title, int Year, DateOnly? CeremonyDate = null, TimeOnly? ReportingTime = null, string? VenueName = null,
+                                    string? VenueAddress = null);
 public sealed record InvitationTo(string Name, int RoleId);
 public sealed record InvitationFamilyTo(string Name, string Email);   // [25-12-2026] change 035
 public sealed record InvitationStudent(string Name, string RegisterNo, int Standard, DateOnly? DateOfBirth, string? Gender, string? AadhaarLast4,
@@ -25,7 +28,7 @@ public sealed record InvitationStudent(string Name, string RegisterNo, int Stand
                                        int MaxTotal, string? PhotoKey);
 public sealed record InvitationMember(string Name, string Relation, string? Gender, string AadhaarLast4, string? PhotoKey);
 
-/// <summary>[25-12-2026] Change 038: TNS_020 confirm-data / pdf-data, a Selected school's staff invitation (one PDF for everyone who
+/// <summary>[25-12-2026] Change 038: TNS_SP_SchoolStaff confirm-data / pdf-data, a Selected school's staff invitation (one PDF for everyone who
 /// comes, one pass code): the school, the staff (the Staff login first when it comes), who gets it, the member's copy (MemberTo,
 /// confirm-data only, none when only the Staff login comes), when it was confirmed (pdf-data).</summary>
 public sealed record StaffInvitationData(string? Version, string? PassCode, int ToUserId, InvitationEvent Event, InvitationTo To, string ActorName,
@@ -84,7 +87,11 @@ public static class InvitationPdf
             FontManager.RegisterFontFromEmbeddedResource(api, font);
     }
 
-    /// <summary>A new pass code: 8 random letters / digits that can't be mixed up (TNS_019 keeps it unique).</summary>
+    /// <summary>[02-01-2027] The Download feature (ExportPdf): calling it runs the setup above once (licence, fonts) before another
+    /// document is made with the same fonts and header.</summary>
+    internal static void Ready() { }
+
+    /// <summary>A new pass code: 8 random letters / digits that can't be mixed up (TNS_SP_Invitations keeps it unique).</summary>
     public static string NewPassCode() => RandomNumberGenerator.GetString(PassLetters, 8);
 
     /// <summary>"K7P4M2QX" -> "K7P4-M2QX" (easier to read out and type).</summary>
@@ -93,6 +100,14 @@ public static class InvitationPdf
     /// <summary>[25-12-2026] change 035: "Ceremony 2026" (was "Ceremony 2026 (2026)": the year only when the title lacks it).</summary>
     public static string Ceremony(InvitationEvent e) =>
         e.Title.Contains(e.Year.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal) ? e.Title : $"{e.Title} {e.Year}";
+
+    /// <summary>[01-01-2027] Change 055: when and where in words, for the PDF and the mails ("Saturday, 31 January 2027", "9:30 am");
+    /// none until the date is set (confirming needs all four: TNS_SP_Lists CEREMONY_DETAILS_NEEDED).</summary>
+    public static MailPlace? Place(InvitationEvent e) =>
+        e.CeremonyDate is not { } day ? null
+            : new MailPlace(day.ToString("dddd, d MMMM yyyy", CultureInfo.InvariantCulture),
+                            e.ReportingTime?.ToString("h:mm tt", CultureInfo.InvariantCulture).ToLowerInvariant() ?? "Not fixed yet",
+                            e.VenueName ?? "Not fixed yet", e.VenueAddress);
 
     /// <summary>[25-12-2026] change 035: one file name for the mails and the download.</summary>
     public static string FileName(InvitationStudent s) => $"Invitation-{s.RegisterNo}.pdf";
@@ -156,7 +171,8 @@ public static class InvitationPdf
     /// "App header on the PDF"), as the app shows it: the emblem, GOVERNMENT OF TAMIL NADU between two diamond-tipped hairlines,
     /// the title in the app's font with its maroon -> golden-yellow -> maroon colours and 1px maroon edge, the Chief Minister's
     /// photo, and the red / yellow line under it. A soft band: light blue at the left, light rose at the right.</summary>
-    private static void AppHeader(IContainer c) =>
+    // [02-01-2027] internal (was private): the Download feature's PDFs (ExportPdf) open with the same header
+    internal static void AppHeader(IContainer c) =>
         c.CornerRadius(14).BackgroundLinearGradient(0, [Color.FromHex("#eef0fd"), Color.FromHex("#f7f8fb"), Color.FromHex("#fbf3f5")]).Column(col =>
         {
             col.Item().PaddingVertical(6).PaddingHorizontal(14).Row(row =>
@@ -231,7 +247,9 @@ public static class InvitationPdf
     private static void Header(IContainer c, string title, InvitationEvent e, string passCode, int people)
     {
         // [25-12-2026] padding 11 / stub 8 (was 14 / 10): room for the app header above it, the look unchanged
-        c.CornerRadius(14).BackgroundLinearGradient(0, [Color.FromHex(BrandDeep), Color.FromHex(BrandLight)]).PaddingVertical(11).PaddingHorizontal(18).Row(row =>
+        // [01-01-2027] change 055: padding 9 (was 11) with when and where: 8 family members and the gate rules stay on one page
+        var place = Place(e);
+        c.CornerRadius(14).BackgroundLinearGradient(0, [Color.FromHex(BrandDeep), Color.FromHex(BrandLight)]).PaddingVertical(place is null ? 11 : 9).PaddingHorizontal(18).Row(row =>
         {
             row.Spacing(14);
             row.RelativeItem().AlignMiddle().Column(col =>
@@ -239,7 +257,30 @@ public static class InvitationPdf
                 col.Item().Text("TN SERVICES  ·  EDUCATION").FontSize(8).Bold().LetterSpacing(0.14f).FontColor(Tint);
                 col.Item().PaddingTop(4).Text(title).FontSize(22).Bold().FontColor(Colors.White);   // [25-12-2026] 038: was "Final ceremony invitation"
                 col.Item().PaddingTop(1).Text(Ceremony(e)).FontSize(11.5f).FontColor("#e3e8fb");
-                col.Item().PaddingTop(9).Text("Show this invitation with the original Aadhaar cards at the ceremony gate.").FontSize(8.5f).FontColor(Tint);
+                // [01-01-2027] change 055: when and where in the ticket, on every page (was only this gate note, which the gate rules
+                // also say; kept while the date isn't set). In the ticket, not a band under it: 8 family members and the gate rules
+                // still fit on one page
+                if (place is { } p)
+                {
+                    col.Item().PaddingTop(5).Row(r =>
+                    {
+                        r.AutoItem().Element(x => Glyph(x, CalendarIcon));
+                        r.AutoItem().PaddingLeft(5).Text(p.Date).FontSize(8.5f).SemiBold().FontColor(Colors.White);
+                        r.AutoItem().PaddingLeft(14).Element(x => Glyph(x, ClockIcon));
+                        r.AutoItem().PaddingLeft(5).Text($"Report by {p.Time}").FontSize(8.5f).SemiBold().FontColor(Colors.White);
+                    });
+                    col.Item().PaddingTop(1).Row(r =>
+                    {
+                        r.AutoItem().Element(x => Glyph(x, PinIcon));
+                        r.RelativeItem().PaddingLeft(5).Text(t =>
+                        {
+                            t.DefaultTextStyle(s => s.FontSize(8.5f).FontColor(Tint));   // the size of the gate note it replaced
+                            t.Span(p.Venue).SemiBold().FontColor(Colors.White);
+                            if (p.Address is { } a) t.Span($", {a}");
+                        });
+                    });
+                }
+                else col.Item().PaddingTop(9).Text("Show this invitation with the original Aadhaar cards at the ceremony gate.").FontSize(8.5f).FontColor(Tint);
             });
             row.ConstantItem(186).AlignMiddle().Background(Colors.White).CornerRadius(12).PaddingVertical(8).PaddingHorizontal(10).Column(col =>
             {
@@ -251,6 +292,9 @@ public static class InvitationPdf
             });
         });
     }
+
+    /// <summary>[01-01-2027] Change 055: a small line icon in the ticket (when and where), in its light tint.</summary>
+    private static void Glyph(IContainer c, string icon) => c.PaddingTop(1).Width(9).Height(9).Svg(Icon(icon, Tint));
 
     /// <summary>The student: square photo, pills (Selected, rank, standard), name, register no. and the fact tiles; a tick box.</summary>
     private static void Student(IContainer c, InvitationStudent s, IReadOnlyDictionary<string, byte[]> photos) =>
@@ -429,6 +473,11 @@ public static class InvitationPdf
     // [25-12-2026] change 035: two line icons (Lucide, ISC licence: the app's icon set) as SVG, in the brand colour
     private const string UsersIcon = """<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>""";
     private const string ShieldIcon = """<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>""";
+
+    // [01-01-2027] change 055: calendar, clock and map pin (Lucide, ISC licence) for when and where
+    private const string CalendarIcon = """<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>""";
+    private const string ClockIcon = """<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>""";
+    private const string PinIcon = """<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>""";
 
     private static string Icon(string paths, string color) =>
         $"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{paths}</svg>""";

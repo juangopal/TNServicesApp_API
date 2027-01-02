@@ -56,6 +56,12 @@ public sealed class EducationProfileController(IEducationUsersRepository users, 
         return FromSql(await photos.RecordAsync(photo, () => users.MePhotoAsync(Me, photo, Ip, ct)), "Your photo was changed.");
     }
 
+    /// <summary>[02-01-2027] Change 058 (owner: "Let this option be saved in the user profile ... no data must be stored in the
+    /// browser"): my light / dark theme, kept with my account; GET above gives it back (theme) at every sign-in.</summary>
+    [HttpPut("theme")]
+    public async Task<IActionResult> Theme([FromBody] MeThemeRequest request, CancellationToken ct) =>
+        FromSql(await users.MeThemeAsync(Me, request.Theme, ct));
+
     /// <summary>My sign-ins, newest first (one line per sign-in).</summary>
     [HttpGet("sign-ins")]
     public async Task<IActionResult> SignIns([FromQuery, Range(1, 10_000)] int page = 1, [FromQuery, Range(1, 50)] int pageSize = 20,

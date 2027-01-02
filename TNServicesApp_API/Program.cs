@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Diagnostics.HealthChecks;   // [02-01-2027] HealthReport (per-domain health)
+using TNServicesApp_API.Common.Data;   // [02-01-2027] IDomainRegistry (per-domain health)
 using TNServicesApp_API.Common.Modules;
 using TNServicesApp_API.Common.Realtime;
 using TNServicesApp_API.Common.Security;
@@ -42,8 +44,15 @@ if (app.Environment.IsDevelopment())
 
 app.MapControllers().RequireAuthorization();   // [16-12-2026] safe by default: an open endpoint must say [AllowAnonymous]
 app.MapHub<NotificationHub>(NotificationHub.Path, o => o.CloseOnAuthenticationExpiration = true);   // [16-12-2026] a socket never outlives its session
-app.MapHealthChecks("/health", new HealthCheckOptions { ResponseWriter = (ctx, r) => ctx.Response.WriteAsync(r.Status.ToString()) })
+// [02-01-2027] /health = the server itself (for the host / proxy); /health/{domain} = that domain's database (the app asks its own
+//              domain only, so one domain's database going down signs out only that domain's users). Unknown domain → 404.
+static Task Answer(HttpContext ctx, HealthReport r) => ctx.Response.WriteAsync(r.Status.ToString());
+app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false, ResponseWriter = Answer })
    .AllowAnonymous()
    .DisableRateLimiting();
+foreach (var code in app.Services.GetRequiredService<IDomainRegistry>().EnabledCodes)
+    app.MapHealthChecks($"/health/{code}", new HealthCheckOptions { Predicate = r => r.Tags.Contains(code), ResponseWriter = Answer })
+       .AllowAnonymous()
+       .DisableRateLimiting();
 
 app.Run();

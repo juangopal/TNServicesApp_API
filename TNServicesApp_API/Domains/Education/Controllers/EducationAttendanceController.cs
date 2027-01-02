@@ -12,7 +12,7 @@ namespace TNServicesApp_API.Domains.Education.Controllers;
 /// <summary>
 /// [26-12-2026] New (change 044; owner: "live attendance tracking in the ceremony attendance menu ... who are all have come to the
 /// ceremony though invitation confirmed and who are all being absent ... there will be multiple gate officers to check. so make sure
-/// data consistency across the request and response"). The gate on the Ceremony attendance page, TNS_021:
+/// data consistency across the request and response"). The gate on the Ceremony attendance page, TNS_SP_Attendance:
 ///   GET  board                            people present / expected and groups arrived, per 10th, 12th and school staff
 ///   GET  people?category=10|12|0&present= one row per person checked in (newest first) or not yet (absent)
 ///   GET  students/{id}, schools/{id}      one group's ticks (the student + family / the school's coming staff) + its version
@@ -25,9 +25,10 @@ namespace TNServicesApp_API.Domains.Education.Controllers;
 [Authorize]
 [DomainAccess(DomainCodes.Education)]
 [PermissionAccess(Roles.Developer, Roles.SuperAdmin, Roles.Admin, Roles.GateOfficer)]
+[NavPage("attendance")]   // [01-01-2027] change 054: refused when the Developer switched this page off for the role
 public sealed class EducationAttendanceController(IEducationRegistryRepository registry, IRealtimeNotifier realtime) : ApiControllerBase
 {
-    private const int StudentGroup = 1, SchoolGroup = 2;   // TNS_021 groupKind
+    private const int StudentGroup = 1, SchoolGroup = 2;   // TNS_SP_Attendance groupKind
     private int Me => User.GetAccountId() ?? 0;
 
     [HttpGet("board")]

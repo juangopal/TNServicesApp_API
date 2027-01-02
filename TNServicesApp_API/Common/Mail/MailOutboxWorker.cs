@@ -10,7 +10,7 @@ namespace TNServicesApp_API.Common.Mail;
 
 /// <summary>
 /// [17-12-2026] New: replaces EmailDispatcherWorker. Sends the mails waiting in each domain database's dbo.MailOutbox
-/// (procedure TNS_013: claim -> send -> sent / retry / failed). Idle = one cheap look every 30 seconds per domain, and
+/// (procedure TNS_SP_MailOutbox: claim -> send -> sent / retry / failed). Idle = one cheap look every 30 seconds per domain, and
 /// at once when this API queues a mail (<see cref="MailOutbox.Wake"/>). Claims are taken with READPAST, so two API
 /// servers never send the same mail. A mail that was claimed but not reported (crash) is taken again after 5 minutes and
 /// Brevo's idempotency key stops a second delivery.

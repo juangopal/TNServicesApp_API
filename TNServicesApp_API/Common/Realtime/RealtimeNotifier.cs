@@ -70,7 +70,8 @@ public sealed class RealtimeNotifier(
     /// <summary>[21-12-2026] Everyone signed in to the domain hears it; each browser keeps only what is in its own area.</summary>
     public Task ChangedAsync(string domain, ChangedMessage message)
     {
-        Interlocked.Increment(ref _changes);   // [26-12-2026] first: kept answers start over before any page asks again
+        // [02-01-2027] change 069: a backup ("backup", BackupWorker) changes no kept answer, so they aren't started over for it
+        if (message.Kind != "backup") Interlocked.Increment(ref _changes);   // [26-12-2026] first: kept answers start over before any page asks again
         return SafeAsync(() => hub.Clients.Group(NotificationHub.DomainGroup(domain)).Changed(message));
     }
 

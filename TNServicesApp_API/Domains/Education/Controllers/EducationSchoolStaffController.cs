@@ -17,7 +17,7 @@ namespace TNServicesApp_API.Domains.Education.Controllers;
 /// <summary>
 /// [25-12-2026] New (change 038; owner: "need to setup staff ceremony invitation setup to register their details ... follow the same
 /// procedure for staff members who are all coming for ceremony like students and family members we did. Like sending mail and
-/// downloading the pdf, resend option"). The ceremony staff of a Selected school (one of its students ranked 1 to 3), TNS_020:
+/// downloading the pdf, resend option"). The ceremony staff of a Selected school (one of its students ranked 1 to 3), TNS_SP_SchoolStaff:
 ///   GET    /                         the list: the school, the Staff login's tick, the new members, the limit, the confirmation
 ///                                    (every role; the Gate Officer view-only for a Selected school, without phones or e-mails)
 ///   PUT    /login                    the school's Staff login comes (ticked) or not (owner: "check the box if not leave it uncheck")
@@ -32,21 +32,22 @@ namespace TNServicesApp_API.Domains.Education.Controllers;
 ///   GET    /api/education/staff-results      [26-12-2026] change 040: the Results page's School staff tab (constituency -> its
 ///                                    Selected schools -> the invitation; Developer, Super Admin, Admin, the area's Coordinator)
 /// Who: the school's own Staff login, the constituency's Coordinator, Admin, Super Admin, Developer (TNS_FN_VisibleSchools);
-/// TNS_020 decides when (invitations allowed, not confirmed, the school still Selected) and checks every limit again.
+/// TNS_SP_SchoolStaff decides when (invitations allowed, not confirmed, the school still Selected) and checks every limit again.
 /// </summary>
 [Route("api/education/schools/{schoolId:int:range(1,2147483647)}/staff")]
 [Authorize]
 [DomainAccess(DomainCodes.Education)]
 [PermissionAccess(Roles.Developer, Roles.SuperAdmin, Roles.Admin, Roles.Coordinator, Roles.Staff)]
 public sealed class EducationSchoolStaffController(IEducationRegistryRepository registry, PhotoStore photos, IRealtimeNotifier realtime,
-                                                   MailOutbox outbox, MailHeadings headings, AuthStore auth, MailMonitor mailMonitor, DataCrypto crypto)   // [27-12-2026] + headings
+                                                   MailOutbox outbox, MailHeadings headings, AuthStore auth, MailMonitor mailMonitor, DataCrypto crypto,   // [27-12-2026] + headings
+                                                   InvitationSender sender)   // [01-01-2027] change 055: Confirm / Send again (shared with the background send)
     : CeremonyControllerBase(registry, photos, realtime, outbox, headings, auth, mailMonitor, crypto)
 {
-    private const string StaffFolder = "education/school-staff/photos/";   // TNS_020 accepts only this folder
-    private const string Kind = "staff";                                   // the live update's name (TNS_013 uses it too)
+    private const string StaffFolder = "education/school-staff/photos/";   // TNS_SP_SchoolStaff accepts only this folder
+    private const string Kind = "staff";                                   // the live update's name (TNS_SP_MailOutbox uses it too)
 
     [HttpGet]
-    [PermissionAccess]   // every role, the Gate Officer too (view only; TNS_020 decides)
+    [PermissionAccess]   // every role, the Gate Officer too (view only; TNS_SP_SchoolStaff decides)
     public async Task<IActionResult> List(int schoolId, CancellationToken ct) => FromSql(await Registry.SchoolStaffAsync(Me, schoolId, ct));
 
     /// <summary>The Staff login ticked (needs their photo and Aadhaar number, room under the limit) or unticked.</summary>
@@ -125,6 +126,7 @@ public sealed class EducationSchoolStaffController(IEducationRegistryRepository 
     /// only, parent is selected constituency and inside its selected schools"): the constituencies with Selected schools, each
     /// school with what its Invitation cell needs. Confirm / Send again / the PDF stay the routes above.</summary>
     [HttpGet("/api/education/staff-results")]
+    [NavPage("results")]   // [01-01-2027] change 054: refused when the Developer switched this page off for the role
     [PermissionAccess(Roles.Developer, Roles.SuperAdmin, Roles.Admin, Roles.Coordinator)]
     public async Task<IActionResult> Results(CancellationToken ct) => FromSql(await Registry.StaffResultsAsync(Me, ct));
 
@@ -132,40 +134,16 @@ public sealed class EducationSchoolStaffController(IEducationRegistryRepository 
         SavePersonAsync(r, StaffFolder, CodePurpose.StaffEmail, ErrorCodes.StaffEmailCodeInvalid, Kind, message,
             (photo, emailHash) => Registry.SaveStaffAsync(Me, schoolId, memberId, r, photo, emailHash, Ip, ct), ct);
 
-    /// <summary>Confirm and Send again: TNS_020 confirm-data says what the PDF shows and to whom; the PDF is made here with every
+    /// <summary>Confirm and Send again: TNS_SP_SchoolStaff confirm-data says what the PDF shows and to whom; the PDF is made here with every
     /// photo (or nothing is sent: the gate checks faces); confirm queues the mail(s) and records them in one step, only if nothing
-    /// changed meanwhile (version). "Invitation confirmed" shows once Brevo has taken the mails (TNS_013 -> the live update).</summary>
+    /// changed meanwhile (version). "Invitation confirmed" shows once Brevo has taken the mails (TNS_SP_MailOutbox -> the live update).</summary>
+    // [01-01-2027] change 055: the steps moved, unchanged, to InvitationSender (shared with "send the updated invitation to
+    // everyone"); here: the live update and the words
     private async Task<IActionResult> SendAsync(int schoolId, bool again, CancellationToken ct)
     {
-        var data = await Registry.StaffInvitationDataAsync(Me, schoolId, again, ct);
-        if (!data.IsSuccess) return Failure(data.Code);
-        if (data.Data.Deserialize<StaffInvitationData>(JsonSerializerOptions.Web) is not { } d) return Failure(ErrorCodes.NotFound);
-        if (await PhotosAsync(d.Staff.Select(s => s.PhotoKey), ct) is not { } found) return Failure(ErrorCodes.StorageUnavailable);
-
-        var at = DateTime.UtcNow;
-        var staff = d.Staff.Select(s => new MailPerson(s.Name, s.Gender is null ? s.Designation : $"{s.Designation} · {s.Gender}")).ToArray();
-        var ceremony = InvitationPdf.Ceremony(d.Event);
-        var school = $"{d.School.Code} {d.School.Name}";
-        var role = d.To.RoleId == 4 ? "Coordinator" : "Staff";
-        var member = d.MemberTo;   // none: only the Staff login comes, so one mail
-        var heading = Heading(ceremony);   // [27-12-2026] the ceremony on top of both mails
-        var result = await WithPassCodeAsync(d.PassCode, pass =>
-        {
-            var pdf = InvitationPdf.BuildStaff(d, pass, found, at);
-            var file = new MailFile(InvitationPdf.FileName(d.School), (pdf.Length + 1023) / 1024);
-            var shown = InvitationPdf.Show(pass);
-            var mail = Outbox.Pack(EmailTemplates.StaffInvitation(heading, d.To.Name, ceremony, school, shown, staff,
-                member is null ? null : new MailPerson(member.Name, AuthService.MaskEmail(member.Email)), d.ActorName, at, file, again), pdf, file.Name);
-            var memberMail = member is null ? null
-                : Outbox.Pack(EmailTemplates.StaffInvitationForMember(heading, member.Name, ceremony, school, shown, staff, d.To.Name, role, file, again), pdf, file.Name);
-            return Registry.ConfirmStaffInvitationAsync(Me, schoolId, pass, d.Version, mail, memberMail, again, Ip, ct);
-        });
-        if (!result.IsSuccess) return Failure(result.Code);
-        Outbox.Wake();   // the mails go out now
-        Changed(Kind, result.Data);
-        var to = member is null ? d.To.Name : $"{d.To.Name} and {member.Name}";
-        return Success(new { status = 1 }, again
-            ? $"Sending the staff invitation again to {to}, with the latest details and the same pass code. It shows Invitation confirmed once the mails have gone."
-            : $"Sending the staff invitation to {to}. It shows Invitation confirmed once the mails have gone.");
+        var sent = await sender.SchoolAsync(Me, Ip, schoolId, again, onlyOutdated: false, ct);
+        if (!sent.Result.IsSuccess) return Failure(sent.Result.Code);
+        Changed(Kind, sent.Result.Data);
+        return Success(new { status = 1 }, sent.Message);
     }
 }

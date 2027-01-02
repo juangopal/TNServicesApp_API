@@ -18,12 +18,19 @@ namespace TNServicesApp_API.Common.Storage;
 /// </summary>
 [Route("api/files")]
 [Authorize]
-public sealed class FilesController(StorageMonitor monitor, IWebHostEnvironment env) : ApiControllerBase   // [27-12-2026] - storage (My files)
+public sealed class FilesController(StorageMonitor monitor, FileScanner scanner, IWebHostEnvironment env) : ApiControllerBase   // [27-12-2026] - storage (My files); [01-01-2027] + scanner
 {
     /// <summary>Live server: administrators only. Development: every signed-in user, to make testing easy.</summary>
     [HttpGet("status")]
     public IActionResult Status() =>
         env.IsDevelopment() || Roles.Administrators.Contains(User.GetRole(), StringComparer.OrdinalIgnoreCase)
             ? Success(monitor.Current())
+            : Failure(ErrorCodes.Forbidden);
+
+    /// <summary>[01-01-2027] Group 1 point 3: the file check (Microsoft Defender) for the avatar menu, with the same rule.</summary>
+    [HttpGet("safety")]
+    public IActionResult Safety() =>
+        env.IsDevelopment() || Roles.Administrators.Contains(User.GetRole(), StringComparer.OrdinalIgnoreCase)
+            ? Success(scanner.Current())
             : Failure(ErrorCodes.Forbidden);
 }

@@ -37,14 +37,15 @@ internal sealed record MailBody(string Html, string Text);
 
 /// <summary>
 /// [17-12-2026] New: replaces the in-memory queue (EmailQueue), which lost waiting mail when the API restarted.
-/// Every mail now waits in the domain database's dbo.MailOutbox (procedures TNS_008 / TNS_009 queue their own mails in
+/// Every mail now waits in the domain database's dbo.MailOutbox (procedures TNS_SP_Auth / TNS_SP_Users queue their own mails in
 /// the same transaction as the change; others use <see cref="TryAddAsync"/>). The body (it can hold a sign-in code) is
 /// encrypted here first, so the database never holds it readable, and it is wiped there once sent.
 /// <see cref="MailOutboxWorker"/> sends them; <see cref="Wake"/> makes it look at once instead of at its next round.
 /// </summary>
 public sealed class MailOutbox(IDataAccess db, DataCrypto crypto, ILogger<MailOutbox> logger)
 {
-    public const string Procedure = "dbo.TNS_013_SP_MailOutbox";
+    // [02-01-2027] change 060: procedure names without numbers (was TNS_013_SP_MailOutbox)
+    public const string Procedure = "dbo.TNS_SP_MailOutbox";
 
     // Capacity 1, extra signals dropped: any number of wake-ups while the sender is busy = one more round
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)

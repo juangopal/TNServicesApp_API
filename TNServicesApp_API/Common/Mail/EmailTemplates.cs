@@ -63,7 +63,7 @@ public static class EmailTemplates
             "It works only for this change. If you didn't ask for it, don't use the code and tell your administrator.");
 
     /// <summary>[24-12-2026] Change 027: every other Developer / Super Admin hears of a change of a ceremony's rules (one
-    /// mail each, queued by TNS_010 event-rules; no student details).</summary>
+    /// mail each, queued by TNS_SP_Lists event-rules; no student details).</summary>
     public static MailContent CeremonyChanged(MailHeading h, string byName, string byRole, string ceremony, string change, DateTime atUtc)
     {
         var when = Ist(atUtc);
@@ -99,8 +99,15 @@ public static class EmailTemplates
             $"You asked to {change}. Enter this code to confirm it.",
             "It works only for this change. If you didn't ask for it, don't use the code and tell your administrator.");
 
+    /// <summary>[02-01-2027] Change 059: the code a Developer / Super Admin types to delete a closed ceremony's personal data
+    /// (Settings > Ceremonies). students = how many student records go (TNS_SP_CeremonyData purge-check).</summary>
+    public static MailContent CeremonyDataCode(MailHeading h, string name, string code, int minutes, string ceremony, int students) =>
+        CodeMail(h, name, code, minutes, "Your code to delete a ceremony's personal data", "ceremony_data_code",
+            $"You asked to delete the personal data of {ceremony}: {students.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} student{(students == 1 ? "" : "s")}, their families and the ceremony staff. Only the ranking is kept. This can't be undone. Enter this code to confirm it.",
+            "It works only for this step. If you didn't ask for it, don't use the code and tell your administrator.");
+
     /// <summary>[27-12-2026] Change 051: the code the Developer types to delete the sign-in history of every account (Settings).
-    /// signIns = how many ended sign-ins it deletes (TNS_010 signins-summary).</summary>
+    /// signIns = how many ended sign-ins it deletes (TNS_SP_Lists signins-summary).</summary>
     public static MailContent SignInsClearCode(MailHeading h, string name, string code, int minutes, int signIns) =>
         CodeMail(h, name, code, minutes, "Your code to delete the sign-in history", "signins_clear_code",
             $"You asked to delete the sign-in history of every account: {signIns.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} ended sign-in{(signIns == 1 ? "" : "s")}. Sign-ins still in use and today's are kept. Enter this code to confirm it.",
@@ -113,8 +120,56 @@ public static class EmailTemplates
             $"You asked to change the accounts per role: {change}. Enter this code to confirm the change.",
             "It works only for this change. If you didn't ask for it, don't use the code and tell your administrator.");
 
+    /// <summary>[01-01-2027] Change 054: the code the Developer types to change the menus per role (Settings). change = the switches
+    /// in words ("Results for Admin: off").</summary>
+    public static MailContent NavigationCode(MailHeading h, string name, string code, int minutes, string change) =>
+        CodeMail(h, name, code, minutes, "Your code to change the menus per role", "navigation_code",
+            $"You asked to change the menus per role: {change}. Enter this code to confirm the change.",
+            "It works only for this change. If you didn't ask for it, don't use the code and tell your administrator.");
+
+    /// <summary>[02-01-2027] Change 063: the code the Developer types to change the Download buttons per role (Settings). change = the
+    /// switches in words ("Results for Admin: off").</summary>
+    public static MailContent DownloadsCode(MailHeading h, string name, string code, int minutes, string change) =>
+        CodeMail(h, name, code, minutes, "Your code to change the downloads per role", "downloads_code",
+            $"You asked to change which roles can download a page's list: {change}. Enter this code to confirm the change.",
+            "It works only for this change. If you didn't ask for it, don't use the code and tell your administrator.");
+
+    /// <summary>[02-01-2027] Change 059: every other Developer / Super Admin hears that a ceremony's personal data is being
+    /// deleted (one mail each, queued by TNS_SP_CeremonyData purge-start; no student details).</summary>
+    public static MailContent CeremonyDataDeleted(MailHeading h, string byName, string byRole, string ceremony, int students, DateTime atUtc)
+    {
+        var when = Ist(atUtc);
+        var count = students.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+        const string title = "A ceremony's personal data is being deleted";
+        const string effect = "The approval letter from the higher authority is attached in Settings. The students' details, photos, mark sheets " +
+                              "and Aadhaar proofs, their families and the ceremony staff are deleted. Only the ranking is kept (Previous ceremonies).";
+        return Mail(h,
+            title,
+            title, $"{ceremony}: personal data deleted",
+                $"""
+                <p style="margin:0 0 16px">Hello,</p>
+                <p style="margin:0 0 20px">{Encode(effect)}</p>
+                {Details(("Ceremony", ceremony), ("Students", count), ("Started by", $"{byName} ({byRole})"), ("Time", when))}
+                {Check("Agreed?", "Then there is nothing to do.", "Not expected?", "Open the Settings page and talk to the person who started it.")}
+                """,
+            $"""
+            Hello,
+
+            {effect}
+
+            Ceremony: {ceremony}
+            Students: {count}
+            Started by: {byName} ({byRole})
+            Time: {when}
+
+            Agreed? Then there is nothing to do.
+            Not expected? Open the Settings page and talk to the person who started it.
+            """,
+            "ceremony_data_deleted");
+    }
+
     /// <summary>[26-12-2026] Change 046: every other Developer / Super Admin hears that a ceremony was started, closed or reopened
-    /// (one mail each, queued by TNS_010 event-status; no student details). verb: start | close | reopen.</summary>
+    /// (one mail each, queued by TNS_SP_Lists event-status; no student details). verb: start | close | reopen.</summary>
     public static MailContent CeremonyStatusChanged(MailHeading h, string byName, string byRole, string ceremony, string verb, DateTime atUtc)
     {
         var when = Ist(atUtc);
@@ -198,7 +253,7 @@ public static class EmailTemplates
     /// download link would open our server to anyone the mail is forwarded to.</summary>
     public static MailContent InvitationConfirmed(MailHeading h, string toName, string ceremony, string student, string registerNo, int standard, string school,
                                                   string passCode, IReadOnlyList<MailPerson> family, MailPerson familyContact, string byName,
-                                                  DateTime atUtc, MailFile file, bool again = false)   // [25-12-2026] + again (036)
+                                                  DateTime atUtc, MailFile file, bool again = false, MailPlace? place = null)   // [25-12-2026] + again (036); [01-01-2027] + place (055)
     {
         var when = Ist(atUtc);
         // [25-12-2026] 035: the family gets its own copy now (was "Please make sure the family has it")
@@ -213,6 +268,7 @@ public static class EmailTemplates
                 {AgainHtml(again)}
                 <p style="margin:0 0 20px">The final invitation for <strong>{Encode(student)}</strong> to {Encode(ceremony)} is confirmed. The PDF is attached, and the family got its own copy ({Encode(familyContact.Name)}, {Encode(familyContact.Detail)}).</p>
                 {PassBox(passCode)}
+                {PlaceHtml(place)}
                 {Details(("Student", $"{student} ({standard}th)"), ("Register no.", registerNo), ("School", school), ("Confirmed", $"{when}, {byName}"))}
                 {PeopleHtml(FamilyTitle, family, NoFamily)}
                 {PdfCard(file)}
@@ -223,7 +279,7 @@ public static class EmailTemplates
 
             {AgainText(again)}The final invitation for {student} to {ceremony} is confirmed. The PDF is attached, and the family got its own copy ({familyContact.Name}, {familyContact.Detail}).
 
-            Pass code: {passCode}
+            {PlaceText(place)}Pass code: {passCode}
             Student: {student} ({standard}th), register no. {registerNo}
             School: {school}
             Confirmed: {when}, {byName}
@@ -241,7 +297,7 @@ public static class EmailTemplates
     /// personally"): the family's own invitation, to the member with the checked e-mail, the same PDF attached.</summary>
     public static MailContent InvitationForFamily(MailHeading h, string toName, string ceremony, string student, string registerNo, int standard, string school,
                                                   string passCode, IReadOnlyList<MailPerson> family, string staffName, string staffRole, MailFile file,
-                                                  bool again = false)   // [25-12-2026] + again (036)
+                                                  bool again = false, MailPlace? place = null)   // [25-12-2026] + again (036); [01-01-2027] + place (055)
     {
         var note = "Each person named here brings their original Aadhaar card. At the gate, show the PDF, printed or on a phone: the gate team "
                  + "checks every face against the photos and the last 4 Aadhaar digits. Only the people named in it may enter with the student. "
@@ -254,6 +310,7 @@ public static class EmailTemplates
                 {AgainHtml(again)}
                 <p style="margin:0 0 20px">Congratulations! <strong>{Encode(student)}</strong> is selected and invited to {Encode(ceremony)}. Your family's final invitation is confirmed: the PDF is attached to this mail.</p>
                 {PassBox(passCode)}
+                {PlaceHtml(place)}
                 {Details(("Student", $"{student} ({standard}th)"), ("Register no.", registerNo), ("School", school), ("Registered by", $"{staffName} ({staffRole})"))}
                 {PeopleHtml(FamilyTitle, family, NoFamily)}
                 {PdfCard(file)}
@@ -264,7 +321,7 @@ public static class EmailTemplates
 
             {AgainText(again)}Congratulations! {student} is selected and invited to {ceremony}. Your family's final invitation is confirmed: the PDF is attached to this mail.
 
-            Pass code: {passCode}
+            {PlaceText(place)}Pass code: {passCode}
             Student: {student} ({standard}th), register no. {registerNo}
             School: {school}
             Registered by: {staffName} ({staffRole})
@@ -277,6 +334,50 @@ public static class EmailTemplates
             """,
             "invitation_family");
     }
+
+    /// <summary>[01-01-2027] Change 057 (owner 4c: an "Invitation cancelled" mail to the family and the registrar): to the person who got
+    /// the student's invitation, once a Developer, Super Admin or Admin marks that the student can't come. The pass code no longer
+    /// opens the gate (the student is not Selected any more); the reason is the one typed (encoded by Details).</summary>
+    public static MailContent InvitationCancelled(MailHeading h, string toName, string ceremony, string student, string registerNo, int standard,
+                                                  string school, string reason, string byName, DateTime atUtc, bool familyTold)
+    {
+        var told = familyTold ? " The family was told by mail too." : "";
+        return Mail(h, $"Invitation cancelled: {student} ({standard}th)", "Invitation cancelled", $"{student} will not come to the ceremony",
+            $"""
+            <p style="margin:0 0 16px">Hello {Encode(toName)},</p>
+            <p style="margin:0 0 20px">The ceremony invitation for <strong>{Encode(student)}</strong> to {Encode(ceremony)} is cancelled: the student can't come. Its pass code and PDF no longer open the ceremony gate, for the student or the family.{told}</p>
+            {Details(("Student", $"{student} ({standard}th)"), ("Register no.", registerNo), ("School", school), ("Why", reason), ("Cancelled", $"{Ist(atUtc)}, {byName}"))}
+            """,
+            $"""
+            Hello {toName},
+
+            The ceremony invitation for {student} to {ceremony} is cancelled: the student can't come. Its pass code and PDF no longer open the ceremony gate, for the student or the family.{told}
+
+            Student: {student} ({standard}th), register no. {registerNo}
+            School: {school}
+            Why: {reason}
+            Cancelled: {Ist(atUtc)}, {byName}
+            """,
+            "invitation_cancelled");
+    }
+
+    /// <summary>[01-01-2027] Change 057: the family's copy (the member with the checked e-mail): the invitation is cancelled and whom to
+    /// call if it is a mistake. No reason in it (it may name others' matters); the registrar has it.</summary>
+    public static MailContent InvitationCancelledForFamily(MailHeading h, string toName, string ceremony, string student, string staffName, string staffRole) =>
+        Mail(h, $"Invitation cancelled: {student}", "Invitation cancelled", $"The ceremony invitation for {student} is cancelled",
+            $"""
+            <p style="margin:0 0 16px">Hello {Encode(toName)},</p>
+            <p style="margin:0 0 20px">We are sorry that <strong>{Encode(student)}</strong> can't come to {Encode(ceremony)}. As told to us, the invitation is cancelled: its pass code and PDF no longer open the ceremony gate.</p>
+            <p style="margin:0">If this is a mistake, please contact {Encode(staffName)} ({Encode(staffRole)}), who registered the student, as soon as possible.</p>
+            """,
+            $"""
+            Hello {toName},
+
+            We are sorry that {student} can't come to {ceremony}. As told to us, the invitation is cancelled: its pass code and PDF no longer open the ceremony gate.
+
+            If this is a mistake, please contact {staffName} ({staffRole}), who registered the student, as soon as possible.
+            """,
+            "invitation_cancelled_family");
 
     /// <summary>[25-12-2026] Change 035: the code that proves a family's e-mail. Unlike a sign-in code it IS given to someone: the
     /// staff member registering the family, named in the mail, and nobody else.</summary>
@@ -323,7 +424,7 @@ public static class EmailTemplates
     /// comes; no phone numbers, never a full Aadhaar number. memberContact: the new member who got their own copy (none: only the
     /// Staff login comes).</summary>
     public static MailContent StaffInvitation(MailHeading h, string toName, string ceremony, string school, string passCode, IReadOnlyList<MailPerson> staff,
-                                              MailPerson? memberContact, string byName, DateTime atUtc, MailFile file, bool again)
+                                              MailPerson? memberContact, string byName, DateTime atUtc, MailFile file, bool again, MailPlace? place = null)   // [01-01-2027] + place (055)
     {
         var when = Ist(atUtc);
         var copy = memberContact is null ? "" : $", and {memberContact.Name} got their own copy ({memberContact.Detail})";
@@ -335,6 +436,7 @@ public static class EmailTemplates
                 {AgainHtml(again)}
                 <p style="margin:0 0 20px">The ceremony invitation for the staff of <strong>{Encode(school)}</strong> to {Encode(ceremony)} is confirmed. The PDF is attached{Encode(copy)}.</p>
                 {PassBox(passCode)}
+                {PlaceHtml(place)}
                 {Details(("School", school), ("Confirmed", $"{when}, {byName}"))}
                 {PeopleHtml(StaffTitle, staff, NoStaff)}
                 {PdfCard(file)}
@@ -345,7 +447,7 @@ public static class EmailTemplates
 
             {AgainText(again)}The ceremony invitation for the staff of {school} to {ceremony} is confirmed. The PDF is attached{copy}.
 
-            Pass code: {passCode}
+            {PlaceText(place)}Pass code: {passCode}
             School: {school}
             Confirmed: {when}, {byName}
 
@@ -361,7 +463,7 @@ public static class EmailTemplates
     /// <summary>[25-12-2026] Change 038: the member's own copy of the school's staff invitation, to the new staff member whose e-mail
     /// was checked with a code, the same PDF attached.</summary>
     public static MailContent StaffInvitationForMember(MailHeading h, string toName, string ceremony, string school, string passCode, IReadOnlyList<MailPerson> staff,
-                                                       string contactName, string contactRole, MailFile file, bool again)
+                                                       string contactName, string contactRole, MailFile file, bool again, MailPlace? place = null)   // [01-01-2027] + place (055)
     {
         var note = StaffNote + $" Questions? Please contact {contactName} ({contactRole}).";
         return Mail(h,
@@ -372,6 +474,7 @@ public static class EmailTemplates
                 {AgainHtml(again)}
                 <p style="margin:0 0 20px">You are invited to {Encode(ceremony)} with the staff of <strong>{Encode(school)}</strong>, where students were selected. The final staff invitation is confirmed: the PDF is attached to this mail.</p>
                 {PassBox(passCode)}
+                {PlaceHtml(place)}
                 {Details(("School", school), ("Contact", $"{contactName} ({contactRole})"))}
                 {PeopleHtml(StaffTitle, staff, NoStaff)}
                 {PdfCard(file)}
@@ -382,7 +485,7 @@ public static class EmailTemplates
 
             {AgainText(again)}You are invited to {ceremony} with the staff of {school}, where students were selected. The final staff invitation is confirmed: the PDF is attached to this mail.
 
-            Pass code: {passCode}
+            {PlaceText(place)}Pass code: {passCode}
             School: {school}
             Contact: {contactName} ({contactRole})
 
@@ -413,6 +516,13 @@ public static class EmailTemplates
     private static string AgainHtml(bool again) =>
         again ? $"""<p style="margin:0 0 18px;padding:12px 14px;background:#fff6e5;border-left:4px solid #d98e1f;border-radius:10px;font-size:14px;line-height:1.55;color:#7a4a00">{Encode(Again)}</p>""" : "";
     private static string AgainText(bool again) => again ? Again + "\n\n" : "";
+
+    /// <summary>[01-01-2027] Change 055: when and where (the ceremony date, reporting time, venue) as its own framed list right under
+    /// the pass code, in all four invitation mails; nothing until the date is set.</summary>
+    private static string PlaceHtml(MailPlace? p) =>
+        p is null ? "" : $"""<div style="margin:0 0 8px;font-size:15px;font-weight:700;color:{Ink}">When and where</div>{Details(("Date", p.Date), ("Report by", p.Time), ("Venue", Venue(p)))}<div style="height:20px;line-height:20px;font-size:1px">&nbsp;</div>""";
+    private static string PlaceText(MailPlace? p) => p is null ? "" : $"Date: {p.Date}\nReport by: {p.Time}\nVenue: {Venue(p)}\n\n";
+    private static string Venue(MailPlace p) => p.Address is null ? p.Venue : $"{p.Venue}, {p.Address}";
 
     // [27-12-2026] the same framed box as the mailed codes (CodeBox), its label on top (was a grey box)
     private static string PassBox(string passCode) => Box("PASS CODE", passCode, 30, 6, "");
@@ -548,3 +658,6 @@ public sealed record MailPerson(string Name, string Detail);
 
 /// <summary>[25-12-2026] Change 035: the attached PDF as the mail shows it (its name and size).</summary>
 public sealed record MailFile(string Name, int Kb);
+
+/// <summary>[01-01-2027] Change 055: a ceremony's when and where in words (InvitationPdf.Place makes it).</summary>
+public sealed record MailPlace(string Date, string Time, string Venue, string? Address);

@@ -11,14 +11,14 @@ namespace TNServicesApp_API.Domains.Education.Controllers;
 /// <summary>
 /// [20-12-2026] New (change 021). Schools: Developer, Super Admin and Admin add, change and switch them on or off (a new
 /// school gets its School ID, e.g. SCH-000123, from the database). The picker is for every role: the switched-on schools
-/// of the person's own area, for the student form. TNS_015 checks the role and the area again.
-/// [25-12-2026] Change 038 (owner: "Staff login too"): a Staff login reads the list and one school, their own school only (TNS_015
+/// of the person's own area, for the student form. TNS_SP_Schools checks the role and the area again.
+/// [25-12-2026] Change 038 (owner: "Staff login too"): a Staff login reads the list and one school, their own school only (TNS_SP_Schools
 /// list / get; it gets the Schools menu for the ceremony staff of a Selected school); adding and changing schools stay as they were.
 /// </summary>
 [Route("api/education/schools")]
 [Authorize]
 [DomainAccess(DomainCodes.Education)]
-[PermissionAccess(Roles.Developer, Roles.SuperAdmin, Roles.Admin, Roles.Coordinator)]   // [21-12-2026] + Coordinator: own constituency (TNS_015)
+[PermissionAccess(Roles.Developer, Roles.SuperAdmin, Roles.Admin, Roles.Coordinator)]   // [21-12-2026] + Coordinator: own constituency (TNS_SP_Schools)
 public sealed class EducationSchoolsController(IEducationRegistryRepository registry) : ApiControllerBase
 {
     private int Me => User.GetAccountId() ?? 0;

@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 namespace TNServicesApp_API.Domains.Education.Models;
 
 // [20-12-2026] New (change 021). Registration: constituencies, schools and students. The same rules are checked again in the
-// procedures (TNS_010, TNS_015, TNS_016), which also decide who may do what and in which area. Messages here are the ones the
+// procedures (TNS_SP_Lists, TNS_SP_Schools, TNS_SP_Students), which also decide who may do what and in which area. Messages here are the ones the
 // form shows under the field; keep them in step with the app's forms.
 
 /// <summary>Add or change a constituency (Developer and Super Admin). The state never changes once added.</summary>
@@ -91,9 +91,15 @@ public sealed class StudentSaveRequest
     public IFormFile? PhotoSmall { get; init; }
     /// <summary>The mark sheet: a PDF of at most 2 MB (PdfRules).</summary>
     public IFormFile? MarkSheet { get; init; }
+    /// <summary>[01-01-2027] Change 056: the student's Aadhaar card, a photo or PDF of at most 2 MB (ProofRules), encrypted before it
+    /// leaves this server. Needed for a new student and for one without a saved proof (TNS_SP_Students AADHAAR_PROOF_REQUIRED).</summary>
+    public IFormFile? AadhaarProof { get; init; }
+    /// <summary>[01-01-2027] Change 056: an approver confirms the home address matches the Aadhaar proof (needed when the save leaves the
+    /// student approved and it is new, never checked, or its address or proof changes: ADDRESS_CHECK_NEEDED).</summary>
+    public bool AddressChecked { get; init; }
 }
 
-// [21-12-2026] change 022: the Subjects page (TNS_017) and the Settings page (TNS_010). Rules again in SQL.
+// [21-12-2026] change 022: the Subjects page (TNS_SP_Subjects) and the Settings page (TNS_SP_Lists). Rules again in SQL.
 
 /// <summary>Add (no OldCode) or change a subject. Kind: 1 language, 2 main (set by the board: name only), 3 group subject (12th).</summary>
 public sealed class SubjectSaveRequest
@@ -130,6 +136,19 @@ public sealed class CeremonySaveRequest
     public bool RegistrationOpen { get; init; }
     // [24-12-2026] change 027: how results are worked out, chosen when a ceremony is ADDED (later only with a code: rules)
     [Range(1, 2, ErrorMessage = "Choose how results are worked out.")] public byte RankingOption { get; init; } = 1;
+    // [01-01-2027] change 055: when and where (left out = the saved values stay; TNS_SP_Lists checks them again)
+    public CeremonyDetailsRequest? Details { get; init; }
+}
+
+/// <summary>[01-01-2027] Change 055 (owner: "through developer, SA we can add those details once the venue is confirmed"): the
+/// ceremony's date, reporting time and venue. Each may stay empty until it is known; all four are needed before invitations are
+/// confirmed, and while they are (TNS_SP_Lists: CEREMONY_DETAILS_NEEDED); the date is never in the past (CEREMONY_DATE_PAST).</summary>
+public sealed class CeremonyDetailsRequest
+{
+    public DateOnly? CeremonyDate { get; init; }
+    public TimeOnly? ReportingTime { get; init; }
+    [StringLength(150, MinimumLength = 3, ErrorMessage = "The venue name must have 3 to 150 letters.")] public string? VenueName { get; init; }
+    [StringLength(300, MinimumLength = 5, ErrorMessage = "The venue address must have 5 to 300 letters.")] public string? VenueAddress { get; init; }
 }
 
 /// <summary>[24-12-2026] Change 027: a ceremony's rules (results by + invitations) asked for: the code step.</summary>
@@ -162,7 +181,7 @@ public sealed class CeremonyRulesSaveRequest : CeremonyRulesRequest
 
 /// <summary>[26-12-2026] Change 046 (owner: "The start and closed status will be updated or changed through developer and SA role
 /// only"): the status a ceremony is to get, the code step. 2 = Live (Start a Not started one, or Reopen the closed current one),
-/// 3 = Closed (every page only looks). TNS_010 event-status checks the move itself.</summary>
+/// 3 = Closed (every page only looks). TNS_SP_Lists event-status checks the move itself.</summary>
 public class CeremonyStatusRequest
 {
     [Range(2, 3, ErrorMessage = "Choose to start or to close the ceremony.")] public byte Status { get; init; }
@@ -176,8 +195,18 @@ public sealed class CeremonyStatusSaveRequest : CeremonyStatusRequest
     public string Code { get; init; } = string.Empty;
 }
 
+/// <summary>[02-01-2027] Change 059 (owner point 5): delete a closed ceremony's personal data: the mailed code and the signed
+/// approval letter from the higher authority (a PDF, checked by PdfRules, stored encrypted).</summary>
+public sealed class CeremonyDataDeleteRequest
+{
+    [Required(ErrorMessage = "Please ask for a code first.")] public Guid? ChallengeId { get; init; }
+    [Required(ErrorMessage = "Enter the 6-digit code."), RegularExpression(@"^\d{6}$", ErrorMessage = "Enter the 6-digit code.")]
+    public string Code { get; init; } = string.Empty;
+    public IFormFile? Letter { get; init; }
+}
+
 /// <summary>[27-12-2026] Change 052 (owner: "Aim is to control the each roles count to max through settings page ... This configuration will be controlled by Developer account only"): the most switched-on accounts per role (Settings > Accounts
-/// per role). 0 = no limit (Admins, Gate Officers only). TNS_010 checks the same ranges again and never goes below the accounts
+/// per role). 0 = no limit (Admins, Gate Officers only). TNS_SP_Lists checks the same ranges again and never goes below the accounts
 /// switched on now (ROLE_LIMIT_BELOW). The Developer (one) and the Staff login (one per school) are fixed: not here.</summary>
 public class RoleLimitsRequest
 {
@@ -192,6 +221,30 @@ public class RoleLimitsRequest
 }
 
 /// <summary>[27-12-2026] Change 052: the numbers + the mailed code that confirms exactly them.</summary>
+/// <summary>[01-01-2027] Change 054: the Developer's menu switches (Settings > Menus per role). TNS_SP_Navigation checks each against the pages
+/// made for the role and the locked ones.</summary>
+public class NavigationRequest
+{
+    [Required(ErrorMessage = "Choose at least one switch."), MinLength(1, ErrorMessage = "Choose at least one switch."), MaxLength(100)]
+    public List<NavigationSwitch> Items { get; init; } = [];
+}
+
+/// <summary>[01-01-2027] Change 054: one switch: a page of a role, on or off.</summary>
+public sealed class NavigationSwitch
+{
+    [Required, Range(1, 6)] public int? RoleId { get; init; }
+    [Required, RegularExpression("^[a-z-]{2,40}$")] public string PageKey { get; init; } = string.Empty;
+    [Required] public bool? IsOn { get; init; }
+}
+
+/// <summary>[01-01-2027] Change 054: the switches + the mailed code for exactly them.</summary>
+public sealed class NavigationSaveRequest : NavigationRequest
+{
+    [Required(ErrorMessage = "Please ask for a code first.")] public Guid? ChallengeId { get; init; }
+    [Required(ErrorMessage = "Enter the 6-digit code."), RegularExpression(@"^\d{6}$", ErrorMessage = "Enter the 6-digit code.")]
+    public string Code { get; init; } = string.Empty;
+}
+
 public sealed class RoleLimitsSaveRequest : RoleLimitsRequest
 {
     [Required(ErrorMessage = "Please ask for a code first.")] public Guid? ChallengeId { get; init; }
@@ -209,7 +262,7 @@ public sealed class SettingsCodeRequest
 }
 
 /// <summary>
-/// [24-12-2026] Change 029: one family member who comes with a Selected student (TNS_019 save). A new one needs the Aadhaar
+/// [24-12-2026] Change 029: one family member who comes with a Selected student (TNS_SP_Invitations save). A new one needs the Aadhaar
 /// number and the photo; a change may leave them out to keep the saved ones (then RowVer names the opened version).
 /// [25-12-2026] Change 038: the person's details moved to CeremonyPersonSaveRequest (shared with a school's ceremony staff);
 /// a family member adds the relation.
@@ -220,14 +273,14 @@ public sealed class FamilyMemberSaveRequest : CeremonyPersonSaveRequest
 }
 
 /// <summary>[25-12-2026] Change 038 (owner: "new members have to be registered like we did for family members"): one new staff
-/// member of a Selected school who comes to the ceremony (TNS_020 save): the same details as a family member, with the designation.</summary>
+/// member of a Selected school who comes to the ceremony (TNS_SP_SchoolStaff save): the same details as a family member, with the designation.</summary>
 public sealed class StaffMemberSaveRequest : CeremonyPersonSaveRequest
 {
     [Range(1, byte.MaxValue, ErrorMessage = "Choose the designation.")] public byte DesignationId { get; init; }
 }
 
 /// <summary>[25-12-2026] Change 038 (owner: "For selecting the already signed in staff through check box"): the school's Staff
-/// login comes to the ceremony (true) or not (false) (TNS_020 login).</summary>
+/// login comes to the ceremony (true) or not (false) (TNS_SP_SchoolStaff login).</summary>
 public sealed class StaffLoginRequest
 {
     public bool Coming { get; init; }
@@ -257,8 +310,8 @@ public abstract class CeremonyPersonSaveRequest
     [RegularExpression("^[0-9]{6}$", ErrorMessage = "Enter the 6-digit code from the e-mail.")] public string? EmailCode { get; init; }
 }
 
-/// <summary>[25-12-2026] Change 035: a 6-digit code to the family's e-mail before it is saved (TNS_019 email-code).
-/// [25-12-2026] Change 038: also a ceremony staff member's e-mail (TNS_020 email-code): the same three fields.</summary>
+/// <summary>[25-12-2026] Change 035: a 6-digit code to the family's e-mail before it is saved (TNS_SP_Invitations email-code).
+/// [25-12-2026] Change 038: also a ceremony staff member's e-mail (TNS_SP_SchoolStaff email-code): the same three fields.</summary>
 public sealed class FamilyEmailCodeRequest
 {
     [Required(ErrorMessage = "Enter the e-mail."), StringLength(100, ErrorMessage = "The e-mail can have at most 100 letters."),
@@ -281,16 +334,26 @@ public sealed class FamilyEmailVerifyRequest
     public string Code { get; init; } = string.Empty;
 }
 
-/// <summary>[26-12-2026] Change 041: the coordinator's check of a Pending registration (TNS_016 review). RowVer = the version the
+/// <summary>[26-12-2026] Change 041: the coordinator's check of a Pending registration (TNS_SP_Students review). RowVer = the version the
 /// student panel showed: what is approved is what was seen. The procedure checks the reason of a rejection (5 to 300 letters).</summary>
+/// <summary>[01-01-2027] Change 057: why a Selected student can't come (5 to 300 letters; TNS_SP_Selection checks it again).</summary>
+public sealed class CantComeRequest
+{
+    [Required(ErrorMessage = "Please write why the student can't come (at least 5 letters).")]
+    [StringLength(300, MinimumLength = 5, ErrorMessage = "Please write why the student can't come (5 to 300 letters).")]
+    public string Reason { get; init; } = string.Empty;
+}
+
 public sealed class StudentReviewRequest
 {
     public bool Approve { get; init; }
     [StringLength(300, ErrorMessage = "The reason can have at most 300 letters.")] public string? Reason { get; init; }
+    /// <summary>[01-01-2027] Change 056: Approve needs the approver's word that the home address matches the Aadhaar proof.</summary>
+    public bool AddressChecked { get; init; }
     [Required, StringLength(20)] public string RowVer { get; init; } = string.Empty;
 }
 
-/// <summary>[26-12-2026] Change 044: the gate's ticks for one group (a student + family, or a school's staff), TNS_021 check. Token =
+/// <summary>[26-12-2026] Change 044: the gate's ticks for one group (a student + family, or a school's staff), TNS_SP_Attendance check. Token =
 /// the version the drawer showed; People = every person of the group with present true (checked in) or false. The procedure checks
 /// the list is the group's whole list now and the version under a lock, so two gate officers never overwrite each other.</summary>
 public sealed class AttendanceCheckRequest
@@ -307,8 +370,38 @@ public sealed class AttendanceMark
     public bool Present { get; init; }
 }
 
-/// <summary>A setting's new whole number (TNS_010 checks its limits and who may change it).</summary>
+/// <summary>[02-01-2027] New (change 069): data recovery on or off (Settings > Data recovery, the Developer; TNS_SP_Backup switch).</summary>
+public sealed class BackupSwitchRequest
+{
+    [Required(ErrorMessage = "Choose on or off.")] public bool? On { get; init; }
+}
+
+/// <summary>A setting's new whole number (TNS_SP_Lists checks its limits and who may change it).</summary>
 public sealed class SettingSaveRequest
 {
     [Range(0, 100000, ErrorMessage = "Enter a whole number.")] public int Value { get; init; }
+}
+
+/// <summary>
+/// [02-01-2027] New (change 066, owner: "all the levels of code must be configured cleanly to increase and decrease the options
+/// through settings page" + "for this process no need code verification before applying changes"): the kinds of mailed code whose
+/// numbers change (Settings > Mailed codes). TNS_SP_Lists code-limits-save checks them again (and dbo.CodeLimits' CHECKs).
+/// </summary>
+public sealed class CodeLimitsRequest
+{
+    [Required(ErrorMessage = "Change at least one number."), MinLength(1, ErrorMessage = "Change at least one number."), MaxLength(6)]
+    public List<CodeLimitItem> Kinds { get; init; } = [];
+}
+
+/// <summary>[02-01-2027] Change 066: one kind of code (a MailCodes purpose) and its three numbers, in the same ranges as the table.</summary>
+public sealed class CodeLimitItem
+{
+    [Required, RegularExpression("^(sign-in|reset|ceremony|settings|family-email|staff-email)$", ErrorMessage = "Choose a kind of code.")]
+    public string Purpose { get; init; } = string.Empty;
+    [Required(ErrorMessage = "Codes an hour: choose 3 to 20."), Range(3, 20, ErrorMessage = "Codes an hour: choose 3 to 20.")]
+    public int? PerHour { get; init; }
+    [Required(ErrorMessage = "Minutes a code works: choose 5 to 30."), Range(5, 30, ErrorMessage = "Minutes a code works: choose 5 to 30.")]
+    public int? Minutes { get; init; }
+    [Required(ErrorMessage = "Wrong tries: choose 3 to 10."), Range(3, 10, ErrorMessage = "Wrong tries: choose 3 to 10.")]
+    public int? MaxWrongTries { get; init; }
 }

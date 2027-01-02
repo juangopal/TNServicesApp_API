@@ -8,7 +8,7 @@ using TNServicesApp_API.Domains.Education.Repositories;
 namespace TNServicesApp_API.Domains.Education.Controllers;
 
 /// <summary>
-/// [20-12-2026] New. People's photos for img src (every role). dbo.TNS_012_SP_Files decides who may see one: the person
+/// [20-12-2026] New. People's photos for img src (every role). dbo.TNS_SP_Files decides who may see one: the person
 /// and the people who manage them; anyone else gets "not found", so nobody learns that a photo exists.
 /// [20-12-2026] Change 021: also students' photos (the same two sizes) and mark sheets (a PDF, shown in the browser's
 /// own viewer; streamed from Zoho, not kept in memory), for those who may see the student's school.
@@ -16,14 +16,16 @@ namespace TNServicesApp_API.Domains.Education.Controllers;
 ///   /api/education/files/{id}        512 px, from Zoho the first time, then from this server's memory (PhotoStore)
 /// The app builds these addresses with apiUrl(), which adds this tab's key (?tk=, TabKey.cs).
 /// [24-12-2026] Change 031: a role member's Aadhaar proof (kind 4): a photo or PDF, decrypted here for the person and those who
-/// manage them (TNS_012 decides and logs every opening); never cached by the browser.
+/// manage them (TNS_SP_Files decides and logs every opening); never cached by the browser.
 /// </summary>
 [Route("api/education/files")]
 [Authorize]
 [DomainAccess(DomainCodes.Education)]
 public sealed class EducationFilesController(IEducationUsersRepository users, PhotoStore photos) : ApiControllerBase
 {
-    private const int MarkSheet = 3, AadhaarProof = 4;   // [20-12-2026] dbo.FileKinds: 1 own photo, 2 student photo, 3 mark sheet; [24-12-2026] 4 Aadhaar proof
+    private const int MarkSheet = 3, AadhaarProof = 4, StudentProof = 6;   // [01-01-2027] change 056: 6 a student's Aadhaar proof (encrypted, as 4)
+    private const int ApprovalLetter = 7;   // [02-01-2027] change 059: a ceremony's approval letter (encrypted; Developer, Super Admin)
+    // [20-12-2026] dbo.FileKinds: 1 own photo, 2 student photo, 3 mark sheet; [24-12-2026] 4 Aadhaar proof
     private int Me => User.GetAccountId() ?? 0;
 
     [HttpGet("{fileId:long}")]
@@ -38,7 +40,7 @@ public sealed class EducationFilesController(IEducationUsersRepository users, Ph
         if (!found.IsSuccess) return Failure(found.Code);
 
         // [24-12-2026] change 031: an Aadhaar proof, decrypted; personal data: never kept by the browser or this server
-        if (found.Data.GetProperty("kind").GetInt32() == AadhaarProof)
+        if (found.Data.GetProperty("kind").GetInt32() is AadhaarProof or StudentProof or ApprovalLetter)   // [01-01-2027] + a student's (056); [02-01-2027] + the letter (059)
         {
             if (small) return Failure(ErrorCodes.FileNotFound);
             var type = found.Data.GetProperty("contentType").GetString()!;

@@ -7,7 +7,7 @@ namespace TNServicesApp_API.Common.Storage;
 /// to upload aadhar proof along with number is mandatory"): a photo (JPEG, PNG, WebP) or a plain PDF of at most 2 MB. What the
 /// browser says is not trusted: the type comes from the file's first bytes; a PDF must pass PdfRules (no scripts, launches,
 /// packed files or forms). The file is kept as it is (a card must stay readable), but ENCRYPTED before storage
-/// (PhotoStore.SaveSecretAsync) and only ever sent back to the people allowed to see it (TNS_012), never cached.
+/// (PhotoStore.SaveSecretAsync) and only ever sent back to the people allowed to see it (TNS_SP_Files), never cached.
 /// Keep the numbers in step with the app: AADHAAR_PROOF in src/domains/education/users/usersApi.ts.
 /// </summary>
 public static class ProofRules

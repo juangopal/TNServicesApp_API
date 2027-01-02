@@ -74,7 +74,11 @@ internal static class EmailRule
 }
 
 /// <summary>What the browser learns about the signed-in user (no secrets).</summary>
-/// <param name="Theme">null = not stored on the server; the browser keeps its own choice.</param>
+/// <param name="Theme">null = not stored on the server; the browser keeps its own choice.
+/// [02-01-2027] change 058: always null here. The theme is kept with the account (dbo.UserPreferences) and comes with the
+/// domain's profile (GET /api/{domain}/me); the browser keeps nothing.
+/// [02-01-2027] (owner: faster theme) filled again, from the account, in the page-load (GET /api/auth/session) and signed-in
+/// answers (ISessionThemeSource, AuthController.WithThemeAsync); still null in "stay signed in" (refresh) answers.</param>
 public sealed record SessionInfo(
     string Name,
     string Email,

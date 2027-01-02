@@ -90,5 +90,5 @@ public sealed class DataCrypto
     }
 }
 
-/// <summary>[22-12-2026] What the procedures get instead of the number (TNS_009 / TNS_016: aadhaarEnc, aadhaarHash, aadhaarLast4).</summary>
+/// <summary>[22-12-2026] What the procedures get instead of the number (TNS_SP_Users / TNS_SP_Students: aadhaarEnc, aadhaarHash, aadhaarLast4).</summary>
 public sealed record AadhaarSecret(string Enc, string Hash, string Last4);

@@ -28,17 +28,18 @@ public static class PdfRules
     /// app's viewer, so it is refused with its own plain message); or Invalid.</summary>
     internal enum PdfState { Safe, Locked, Invalid }
 
-    /// <summary>The file's bytes, or MARKSHEET_INVALID; [24-12-2026] MARKSHEET_LOCKED for a PDF with a password.</summary>
-    public static byte[] Check(IFormFile? file)
+    /// <summary>The file's bytes, or MARKSHEET_INVALID; [24-12-2026] MARKSHEET_LOCKED for a PDF with a password.
+    /// [02-01-2027] change 059: + the codes to refuse with (the approval letter has its own words).</summary>
+    public static byte[] Check(IFormFile? file, string invalidCode = ErrorCodes.MarkSheetInvalid, string lockedCode = ErrorCodes.MarkSheetLocked)
     {
-        if (file is null || file.Length < MinBytes || file.Length > MaxBytes) throw Invalid();
+        if (file is null || file.Length < MinBytes || file.Length > MaxBytes) throw Invalid(invalidCode);
         var bytes = new byte[file.Length];
         using (var stream = file.OpenReadStream()) stream.ReadExactly(bytes);
         return Inspect(bytes) switch
         {
             PdfState.Safe => bytes,
-            PdfState.Locked => throw new StorageException(ErrorCodes.MarkSheetLocked, "Mark sheet refused: the PDF has a password."),
-            _ => throw Invalid(),
+            PdfState.Locked => throw new StorageException(lockedCode, "PDF refused: it has a password."),   // [02-01-2027] + lockedCode
+            _ => throw Invalid(invalidCode),
         };
     }
 
@@ -86,5 +87,5 @@ public static class PdfRules
 
     private static int Hex(byte b) => b <= '9' ? b - '0' : (b | 0x20) - 'a' + 10;
 
-    private static StorageException Invalid() => new(ErrorCodes.MarkSheetInvalid, "Mark sheet refused: not a plain PDF of at most 2 MB.");
+    private static StorageException Invalid(string code) => new(code, "PDF refused: not a plain PDF of at most 2 MB.");   // [02-01-2027] + code
 }

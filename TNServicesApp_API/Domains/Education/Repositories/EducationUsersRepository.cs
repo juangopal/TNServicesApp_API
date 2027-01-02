@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
+using TNServicesApp_API.Common.Auth;   // [02-01-2027] ISessionThemeSource
 using TNServicesApp_API.Common.Data;
 using TNServicesApp_API.Common.Http;
 using TNServicesApp_API.Common.Mail;
@@ -33,6 +34,7 @@ public interface IEducationUsersRepository
     Task<SqlResult<JsonElement>> MeAsync(int actor, CancellationToken ct);
     Task<SqlResult<JsonElement>> MeUpdateAsync(int actor, MeUpdateRequest request, SecretFile? proof, string? ip, CancellationToken ct);   // [24-12-2026] + proof
     Task<SqlResult<JsonElement>> MePhotoAsync(int actor, PhotoFile photo, string? ip, CancellationToken ct);
+    Task<SqlResult<JsonElement>> MeThemeAsync(int actor, string theme, CancellationToken ct);   // [02-01-2027] change 058
     Task<SqlResult<JsonElement>> PhotoAsync(int actor, long fileId, bool small, string? ip, CancellationToken ct);   // [24-12-2026] + ip (an Aadhaar proof's opening is logged)
 }
 
@@ -43,11 +45,12 @@ public interface IEducationUsersRepository
 /// </summary>
 /// [22-12-2026] change 023: the Aadhaar number goes to the procedure only as DataCrypto.Aadhaar makes it (never plain).
 public sealed class EducationUsersRepository(IDataAccess db, IPasswordHasher<object> hasher, MailOutbox outbox, MailHeadings headings, DataCrypto crypto)   // [27-12-2026] + headings
-    : IEducationUsersRepository
+    : IEducationUsersRepository, ISessionThemeSource   // [02-01-2027] + ISessionThemeSource
 {
-    private const string Users = "dbo.TNS_009_SP_Users";
-    private const string Lists = "dbo.TNS_010_SP_Lists";
-    private const string Files = "dbo.TNS_012_SP_Files";   // [20-12-2026] who may open a photo
+    // [02-01-2027] change 060: procedure names without numbers (was TNS_009_SP_Users, TNS_010_SP_Lists, TNS_012_SP_Files)
+    private const string Users = "dbo.TNS_SP_Users";
+    private const string Lists = "dbo.TNS_SP_Lists";
+    private const string Files = "dbo.TNS_SP_Files";   // [20-12-2026] who may open a photo
     // a mailed password: no look-alike characters (0 O, 1 l I), so it is easy to type from the mail
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
@@ -60,7 +63,7 @@ public sealed class EducationUsersRepository(IDataAccess db, IPasswordHasher<obj
     public Task<SqlResult<JsonElement>> TodayAsync(int actor, int userId, CancellationToken ct) =>
         Run(PresenceTracker.Procedure, "today", new { actorUserId = actor, userId }, ct);
 
-    // [23-12-2026] change 024: TNS_009 'changes' (own, or a person the actor may see; the SQL checks)
+    // [23-12-2026] change 024: TNS_SP_Users 'changes' (own, or a person the actor may see; the SQL checks)
     public Task<SqlResult<JsonElement>> ChangesAsync(int actor, int userId, CancellationToken ct) =>
         Run(Users, "changes", new { actorUserId = actor, userId }, ct);
 
@@ -73,7 +76,7 @@ public sealed class EducationUsersRepository(IDataAccess db, IPasswordHasher<obj
     public Task<SqlResult<JsonElement>> SchoolsAsync(int actor, string? search, CancellationToken ct) =>
         Run(Lists, "schools", new { actorUserId = actor, search }, ct);
 
-    // [28-12-2026] change 053: TNS_009 'role-room' (read only; the roles the actor may give, by create's own rule)
+    // [28-12-2026] change 053: TNS_SP_Users 'role-room' (read only; the roles the actor may give, by create's own rule)
     public Task<SqlResult<JsonElement>> RoleRoomAsync(int actor, CancellationToken ct) =>
         Run(Users, "role-room", new { actorUserId = actor }, ct);
 
@@ -131,6 +134,24 @@ public sealed class EducationUsersRepository(IDataAccess db, IPasswordHasher<obj
 
     public Task<SqlResult<JsonElement>> MeAsync(int actor, CancellationToken ct) => Run(Users, "me", new { actorUserId = actor }, ct);
 
+    /// <summary>
+    /// [02-01-2027] The theme that goes with the sign-in and page-load answers (ISessionThemeSource): the same "me" read as the
+    /// profile (one indexed row, ~0.3 ms, nothing written), only its theme kept. Any problem = none (the profile brings it later).
+    /// </summary>
+    public async Task<string?> ThemeAsync(int accountId, CancellationToken ct)
+    {
+        try
+        {
+            var me = await MeAsync(accountId, ct);
+            return me.IsSuccess && me.Data.ValueKind == JsonValueKind.Object && me.Data.TryGetProperty("theme", out var t)
+                   && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+        }
+        catch (DataAccessException)
+        {
+            return null;
+        }
+    }
+
     public Task<SqlResult<JsonElement>> MeUpdateAsync(int actor, MeUpdateRequest r, SecretFile? proof, string? ip, CancellationToken ct)
     {
         var a = crypto.Aadhaar(r.Aadhaar);   // [22-12-2026] change 023 (null = keep the saved number)
@@ -143,6 +164,10 @@ public sealed class EducationUsersRepository(IDataAccess db, IPasswordHasher<obj
 
     public Task<SqlResult<JsonElement>> MePhotoAsync(int actor, PhotoFile photo, string? ip, CancellationToken ct) =>
         Run(Users, "me-photo", new { actorUserId = actor, file = photo, ipAddress = ip }, ct);
+
+    /// <summary>[02-01-2027] Change 058: my theme (light | dark | system) in dbo.UserPreferences; not audited (a look, not a change of data).</summary>
+    public Task<SqlResult<JsonElement>> MeThemeAsync(int actor, string theme, CancellationToken ct) =>
+        Run(Users, "me-theme", new { actorUserId = actor, theme }, ct);
 
     /// <summary>[20-12-2026] A photo, only for its person and the people who manage them (else FILE_NOT_FOUND). small = the 128 px copy.</summary>
     public Task<SqlResult<JsonElement>> PhotoAsync(int actor, long fileId, bool small, string? ip, CancellationToken ct) =>
